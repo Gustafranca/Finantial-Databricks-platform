@@ -1,0 +1,40 @@
+resources:
+  apps:
+    finance_app:
+      name: finance-insights-app
+      description: Dashboard e IA de despesas empresariais
+      source_code_path: ..
+      resources:
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+        - name: llm-endpoint
+          serving_endpoint:
+            name: ${var.llm_endpoint}
+            permission: CAN_QUERY
+        - name: transactions
+          uc_securable:
+            securable_type: TABLE
+            securable_full_name: ${var.catalog}.${var.schema}.transactions
+            permission: SELECT
+        - name: predictions
+          uc_securable:
+            securable_type: TABLE
+            securable_full_name: ${var.catalog}.${var.schema}.predictions
+            permission: SELECT
+        - name: monthly-insights
+          uc_securable:
+            securable_type: TABLE
+            securable_full_name: ${var.catalog}.${var.schema}.monthly_insights
+            permission: SELECT
+        - name: model-metrics
+          uc_securable:
+            securable_type: TABLE
+            securable_full_name: ${var.catalog}.${var.schema}.model_metrics
+            permission: SELECT
+        - name: raw-volume
+          uc_securable:
+            securable_type: VOLUME
+            securable_full_name: ${var.catalog}.${var.schema}.finance_raw
+            permission: READ_VOLUME

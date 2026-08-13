@@ -1,0 +1,13 @@
+{
+  "name": "expense-forecast",
+  "config": {
+    "served_entities": [
+      {
+        "entity_name": "financial_analytics.finance.expense_forecast",
+        "entity_version": "1",
+        "workload_size": "Small",
+        "scale_to_zero_enabled": true
+      }
+    ]
+  }
+}

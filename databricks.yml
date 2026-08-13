@@ -1,0 +1,47 @@
+bundle:
+  name: financial-analytics
+
+variables:
+  catalog:
+    description: Unity Catalog
+    default: financial_analytics
+  schema:
+    description: Schema de finanças
+    default: finance
+  volume:
+    description: Volume de landing dos CSVs
+    default: finance_raw
+  warehouse_id:
+    description: SQL Warehouse ID (BUNDLE_VAR_warehouse_id ou --var warehouse_id=)
+  llm_endpoint:
+    default: databricks-meta-llama-3-3-70b-instruct
+
+sync:
+  exclude:
+    - .venv
+    - .git
+    - .databricks
+    - .pytest_cache
+    - data/output
+    - data/local
+    - mlruns
+    - mlartifacts
+    - prompt-app.txt
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    # host vem do profile da CLI (databricks auth login)
+    variables:
+      catalog: financial_analytics
+      schema: finance
+      volume: finance_raw
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}

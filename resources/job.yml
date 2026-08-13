@@ -1,0 +1,140 @@
+resources:
+  jobs:
+    finance_monthly_pipeline:
+      name: finance-monthly-pipeline
+      max_concurrent_runs: 1
+      tags:
+        project: financial-analytics
+        domain: finance
+      schedule:
+        quartz_cron_expression: "0 0 7 2 * ?"
+        timezone_id: America/Sao_Paulo
+        pause_status: PAUSED
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${var.schema}
+        - name: volume
+          default: ${var.volume}
+        - name: start
+          default: "2024-01"
+        - name: end
+          default: "2026-07"
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3"
+            dependencies:
+              - -r ${workspace.file_path}/requirements.txt
+              - ${workspace.file_path}
+      tasks:
+        - task_key: generate_csv
+          max_retries: 1
+          min_retry_interval_millis: 30000
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/01_generate
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              volume: ${var.volume}
+              start: "2024-01"
+              end: "2026-07"
+          environment_key: default
+
+        - task_key: ingest_csv
+          depends_on:
+            - task_key: generate_csv
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/02_ingest
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              volume: ${var.volume}
+          environment_key: default
+
+        - task_key: validate_data
+          depends_on:
+            - task_key: ingest_csv
+          max_retries: 1
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/03_validate
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              volume: ${var.volume}
+          environment_key: default
+
+        - task_key: update_delta
+          depends_on:
+            - task_key: validate_data
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/03_update_delta
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: feature_engineering
+          depends_on:
+            - task_key: update_delta
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/04_features
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: train_model
+          depends_on:
+            - task_key: feature_engineering
+          max_retries: 1
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/05_train
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: evaluate_model
+          depends_on:
+            - task_key: train_model
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/06_evaluate
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: register_model
+          depends_on:
+            - task_key: evaluate_model
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/06_register
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: generate_predictions
+          depends_on:
+            - task_key: register_model
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/07_predict
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default
+
+        - task_key: update_ai_insights
+          depends_on:
+            - task_key: generate_predictions
+          max_retries: 1
+          notebook_task:
+            notebook_path: ${workspace.file_path}/notebooks/08_insights
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          environment_key: default

@@ -1,0 +1,5 @@
+# Endpoint criado no workspace: expense-forecast
+# Modelo: financial_analytics.finance.expense_forecast v1
+# Recriar: databricks serving-endpoints create --json @resources/serving-endpoint.json
+
+resources: {}

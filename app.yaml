@@ -1,0 +1,14 @@
+command: ["streamlit", "run", "app/app.py"]
+env:
+  - name: STREAMLIT_GATHER_USAGE_STATS
+    value: "false"
+  - name: PYTHONPATH
+    value: "src"
+  - name: FINANCE_CATALOG
+    value: "financial_analytics"
+  - name: FINANCE_SCHEMA
+    value: "finance"
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: DATABRICKS_LLM_ENDPOINT
+    value: "databricks-meta-llama-3-3-70b-instruct"

@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Local data and ML artifacts
+data/output/
+data/local/
+mlruns/
+mlartifacts/
+.cache/
+
+# Environment and secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.yml
+
+# Databricks
+.databricks/
+.databricks-login.json
+.databrickscfg
+
+# Spec interna — não publicar
+prompt-app.txt
+
+# Streamlit local
+.streamlit/credentials.toml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker/
+
+# Generated local CSVs and artifacts
+data/output/*.csv
+data/local/*.parquet
+data/local/*.json
+*.local.csv

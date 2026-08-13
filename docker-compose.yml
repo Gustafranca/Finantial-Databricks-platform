@@ -1,0 +1,19 @@
+services:
+  finance-dev:
+    build: .
+    ports:
+      - "8501:8501"
+    environment:
+      FINANCE_LOCAL_MODE: "true"
+      FINANCE_DISABLE_LLM: "true"
+    volumes:
+      - ./data/local:/app/data/local
+      - ./src:/app/src
+      - ./app:/app/app
+    command: streamlit run app/app.py --server.port=8501 --server.address=0.0.0.0
+
+  tests:
+    build: .
+    environment:
+      FINANCE_LOCAL_MODE: "true"
+    command: pytest -m "unit or e2e"

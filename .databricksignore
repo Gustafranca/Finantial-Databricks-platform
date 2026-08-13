@@ -1,0 +1,16 @@
+.venv
+.git
+.databricks
+.pytest_cache
+.cursor
+.idea
+.vscode
+__pycache__
+*.pyc
+*.egg-info
+data/output
+data/local
+mlruns
+mlartifacts
+.env
+.env.*
