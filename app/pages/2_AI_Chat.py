@@ -9,16 +9,27 @@ if str(ROOT) not in sys.path:
 
 from services.ai import answer_question
 from services.databricks_client import load_predictions, load_transactions
+from theme import LOGO_COLOR, apply
 
-st.set_page_config(page_title="Pergunte aos dados", layout="wide")
-st.title("Pergunte aos dados")
-st.caption("A IA gera SQL somente de leitura. DROP/DELETE/UPDATE/INSERT/ALTER/TRUNCATE são bloqueados.")
+st.set_page_config(
+    page_title="Pergunte aos dados",
+    layout="wide",
+    page_icon=str(LOGO_COLOR) if LOGO_COLOR.exists() else None,
+)
+apply(
+    "Pergunte aos dados",
+    "A IA gera SQL somente de leitura. DROP/DELETE/UPDATE/INSERT/ALTER/TRUNCATE são bloqueados.",
+)
 
 try:
     transactions = load_transactions()
     predictions = load_predictions()
 except Exception as exc:
     st.error(f"Falha ao carregar dados: {type(exc).__name__}: {exc}")
+    st.stop()
+
+if transactions.empty:
+    st.warning("Sem dados. Execute o gerador e a ingestão.")
     st.stop()
 
 examples = [
@@ -29,8 +40,7 @@ examples = [
     "Quais despesas estão fora do padrão?",
     "Por que as despesas aumentaram este mês?",
 ]
-st.write("Exemplos:")
-st.write(" · ".join(examples))
+st.caption("Exemplos: " + " · ".join(examples))
 
 question = st.text_input("Pergunta")
 if st.button("Perguntar") and question.strip():
@@ -39,9 +49,10 @@ if st.button("Perguntar") and question.strip():
     except Exception as exc:
         st.error(f"Falha ao responder: {type(exc).__name__}: {exc}")
         st.stop()
-    st.markdown(result["answer"])
+    st.markdown(f'<div class="fi-narrative">{result["answer"]}</div>', unsafe_allow_html=True)
     if result.get("sql"):
         st.code(result["sql"], language="sql")
     if result.get("rows") is not None:
         st.dataframe(result["rows"].head(50), use_container_width=True, hide_index=True)
-    st.caption(f"modo: {result['mode']}")
+    note = result.get("note")
+    st.caption(f"modo: {result['mode']}" + (f" · {note}" if note else ""))

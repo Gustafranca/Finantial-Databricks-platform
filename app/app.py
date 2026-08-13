@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
@@ -15,12 +14,17 @@ if str(ROOT) not in sys.path:
 from components import charts, filters, kpis
 from services.databricks_client import current_user, load_predictions, load_transactions, local_mode
 from services.queries import apply_filters, group_sum
+from theme import LOGO_COLOR, apply
 
-st.set_page_config(page_title="Finance Insights", layout="wide")
-st.title("Finance Insights")
-st.caption(
+st.set_page_config(
+    page_title="Finance Insights",
+    layout="wide",
+    page_icon=str(LOGO_COLOR) if LOGO_COLOR.exists() else None,
+)
+apply(
+    "Finance Insights",
     f"Usuário: {current_user()} · "
-    f"{'modo local' if local_mode() else 'Databricks · permissões do Unity Catalog'}"
+    f"{'modo local' if local_mode() else 'Databricks · permissões do Unity Catalog'}",
 )
 
 try:

@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from services.queries import monthly_totals
+from theme import brl
 
 
 def render(transactions: pd.DataFrame, predictions: pd.DataFrame) -> None:
@@ -21,12 +22,16 @@ def render(transactions: pd.DataFrame, predictions: pd.DataFrame) -> None:
         if not matched.empty:
             actual_vs_pred = current - float(matched["predicted_amount"].sum())
 
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Total de despesas", f"R$ {total:,.0f}")
-    c2.metric("Despesas do mês", f"R$ {current:,.0f}")
-    c3.metric("Variação mensal", f"{mom*100:.1f}%")
-    c4.metric("Previsão próximo mês", f"R$ {next_pred:,.0f}")
-    c5.metric(
-        "Previsto vs realizado",
-        "—" if actual_vs_pred is None else f"R$ {actual_vs_pred:,.0f}",
-    )
+    cards = [
+        ("Total de despesas", brl(total, 0), ""),
+        ("Despesas do mês", brl(current, 0), ""),
+        ("Variação mensal", f"{mom * 100:+.1f}%", "delta-ok" if mom <= 0 else "delta-alert"),
+        ("Previsão próximo mês", brl(next_pred, 0), ""),
+        ("Previsto vs realizado", "—" if actual_vs_pred is None else brl(actual_vs_pred, 0), ""),
+    ]
+    for col, (label, value, cls) in zip(st.columns(5), cards):
+        col.markdown(
+            f'<div class="fi-card"><div class="lbl">{label}</div>'
+            f'<div class="val {cls}">{value}</div></div>',
+            unsafe_allow_html=True,
+        )

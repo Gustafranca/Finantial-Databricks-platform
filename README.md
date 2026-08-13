@@ -10,7 +10,7 @@ CSV mensal sintético (substituível por dados reais) → Volume UC → Job batc
 
 ## 2. Arquitetura
 
-Ver [sql/docs/architecture.md](sql/docs/architecture.md).
+Ver [docs/](docs/README.md): [arquitetura](docs/architecture.md), [estrutura das pastas](docs/estrutura.md).
 
 Fluxo: `CSV → Volume → Ingestão idempotente → Delta → ML → Serving → App`.
 
@@ -117,7 +117,7 @@ Páginas: Dashboard, Insights do mês, Pergunte aos dados.
 
 ## 13. Microsoft Entra ID
 
-Passos manuais do administrador: [sql/docs/entra-id.md](sql/docs/entra-id.md).
+Passos manuais do administrador: [docs/entra-id.md](docs/entra-id.md).
 
 ## 14. MFA
 
@@ -181,4 +181,4 @@ FINANCE_RUN_INTEGRATION=1 pytest -m integration
 
 ## Dados reais
 
-[sql/docs/replace-synthetic-data.md](sql/docs/replace-synthetic-data.md)
+[docs/replace-synthetic-data.md](docs/replace-synthetic-data.md)

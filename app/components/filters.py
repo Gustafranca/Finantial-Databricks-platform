@@ -16,11 +16,11 @@ def render(transactions: pd.DataFrame) -> dict:
     with c1:
         period = st.date_input("Período", value=(min_date, max_date) if min_date is not None else ())
     with c2:
-        selected_dept = st.multiselect("Departamento", departments)
+        selected_dept = st.multiselect("Departamento", departments, placeholder="Escolher opções")
     with c3:
-        selected_cat = st.multiselect("Categoria", categories)
+        selected_cat = st.multiselect("Categoria", categories, placeholder="Escolher opções")
     with c4:
-        selected_vendor = st.multiselect("Fornecedor", vendors)
+        selected_vendor = st.multiselect("Fornecedor", vendors, placeholder="Escolher opções")
 
     start = end = None
     if isinstance(period, (list, tuple)) and len(period) == 2:
