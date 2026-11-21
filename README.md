@@ -1,38 +1,38 @@
 # Financial Analytics — Databricks Apps
 
-Plataforma de análise de despesas empresariais: ingestão mensal, Delta Lake, XGBoost, MLflow, Model Serving, Databricks App (Streamlit) e governança no Unity Catalog.
+Enterprise expense analytics platform: monthly data ingestion, Delta Lake, XGBoost, MLflow, Model Serving, Databricks App (Streamlit), and Unity Catalog governance.
 
-Identidade corporativa via Microsoft Entra ID + MFA. Sem autenticação própria no App.
+Corporate identity management through Microsoft Entra ID + MFA. No custom authentication implemented within the App.
 
-## 1. Visão geral
+## 1. Overview
 
-CSV mensal sintético (substituível por dados reais) → Volume UC → Job batch → `transactions` → features temporais → XGBoost → MLflow → previsões → App + IA somente leitura.
+Synthetic monthly CSV (replaceable with real data) → UC Volume → Batch Job → `transactions` → Time-based features → XGBoost → MLflow → Predictions → App + Read-only AI.
 
-## 2. Arquitetura
+## 2. Architecture
 
-Ver [docs/](docs/README.md): [arquitetura](docs/architecture.md), [estrutura das pastas](docs/estrutura.md).
+See [docs/](docs/README.md): [architecture](docs/architecture.md), [folder structure](docs/estrutura.md).
 
-Fluxo: `CSV → Volume → Ingestão idempotente → Delta → ML → Serving → App`.
+Pipeline: `CSV → Volume → Idempotent Ingestion → Delta → ML → Serving → App`.
 
-## 3. Tecnologias
+## 3. Technologies
 
 Databricks, Unity Catalog, Delta Lake, PySpark, XGBoost, MLflow, Model Serving, Databricks Apps, Streamlit, Entra ID, Docker, pytest, Databricks Asset Bundles.
 
-Fora de escopo: Kubernetes, PostgreSQL, Airflow, React, auth customizada.
+Out of scope: Kubernetes, PostgreSQL, Airflow, React, custom authentication.
 
-## 4. Pré-requisitos
+## 4. Prerequisites
 
-- Workspace Databricks com Unity Catalog
-- Databricks CLI autenticada (`databricks auth login`)
+- Databricks Workspace with Unity Catalog enabled
+- Authenticated Databricks CLI (`databricks auth login`)
 - Python 3.11+
-- SQL Warehouse (ID em `DATABRICKS_WAREHOUSE_ID` / `BUNDLE_VAR_warehouse_id`)
-- Permissão para criar catalog/schema/volume/job/app
+- SQL Warehouse (ID configured through `DATABRICKS_WAREHOUSE_ID` / `BUNDLE_VAR_warehouse_id`)
+- Permissions to create catalogs, schemas, volumes, jobs, and apps
 
-## 5. Configuração do Databricks
+## 5. Databricks Configuration
 
 ```bash
 cp .env.example .env
-# preencha DATABRICKS_HOST, DATABRICKS_WAREHOUSE_ID e BUNDLE_VAR_warehouse_id
+# Fill in DATABRICKS_HOST, DATABRICKS_WAREHOUSE_ID, and BUNDLE_VAR_warehouse_id
 set -a && source .env && set +a
 databricks auth login --host "$DATABRICKS_HOST"
 databricks bundle validate
@@ -46,13 +46,13 @@ databricks bundle deploy -t dev
 -- sql/tables/01_create_tables.sql
 ```
 
-Objetos: `financial_analytics.finance.{transactions,predictions,model_metrics,audit,ingestion_errors,file_ingestions,monthly_insights,user_access}`.
+Objects: `financial_analytics.finance.{transactions,predictions,model_metrics,audit,ingestion_errors,file_ingestions,monthly_insights,user_access}`.
 
 ## 7. Volume
 
 `/Volumes/financial_analytics/finance/finance_raw/YYYY-MM.csv`
 
-Fonte oficial após ingestão: tabela Delta `transactions`, não o CSV.
+The official data source after ingestion is the Delta table `transactions`, not the CSV file.
 
 ## 8. Git
 
@@ -60,12 +60,12 @@ Fonte oficial após ingestão: tabela Delta `transactions`, não o CSV.
 git init
 git add .
 git commit -m "Initial financial analytics platform"
-# crie o repositório no GitHub e:
+# Create the repository on GitHub and then:
 git remote add origin git@github.com:<org>/finatial_databricks_apps.git
 git push -u origin main
 ```
 
-Não commitar `.env`, `prompt-app.txt`, tokens ou `~/.databrickscfg`.
+Do not commit `.env`, `prompt-app.txt`, tokens, or `~/.databrickscfg`.
 
 ## 9. Workflows
 
@@ -82,7 +82,7 @@ Job `finance-monthly-pipeline` (DAB `resources/job.yml`):
 9. generate_predictions
 10. update_ai_insights
 
-Schedule sugerido: dia 2 às 07:00 America/Sao_Paulo (pausado por padrão). Retries nas tasks críticas.
+Suggested schedule: 2nd day of each month at 07:00 AM America/Sao_Paulo (paused by default). Retries enabled for critical tasks.
 
 ```bash
 databricks bundle run finance_monthly_pipeline -t dev
@@ -90,21 +90,21 @@ databricks bundle run finance_monthly_pipeline -t dev
 
 ## 10. MLflow
 
-Experimento: `/Shared/financial-analytics/expense-forecast`
+Experiment: `/Shared/financial-analytics/expense-forecast`
 
-Modelo UC: `financial_analytics.finance.expense_forecast`
+Unity Catalog model: `financial_analytics.finance.expense_forecast`
 
-Métricas: MAE, RMSE, R². Alias sugerido: `production`.
+Metrics: MAE, RMSE, R². Suggested alias: `production`.
 
 ## 11. Model Serving
 
-Após o primeiro treino:
+After the first training run:
 
 ```bash
 databricks serving-endpoints create --json @resources/serving-endpoint.json
 ```
 
-O App não carrega `.pkl`/`.joblib`.
+The App does not load `.pkl` or `.joblib` model files.
 
 ## 12. Databricks App
 
@@ -113,23 +113,23 @@ databricks bundle deploy -t dev
 databricks bundle run finance_app -t dev
 ```
 
-Páginas: Dashboard, Insights do mês, Pergunte aos dados.
+Pages: Dashboard, Monthly Insights, Ask Your Data.
 
 ## 13. Microsoft Entra ID
 
-Passos manuais do administrador: [docs/entra-id.md](docs/entra-id.md).
+Manual administrator setup instructions: [docs/entra-id.md](docs/entra-id.md).
 
 ## 14. MFA
 
-Microsoft Authenticator via Conditional Access no Entra ID. Não é código do App.
+Microsoft Authenticator through Conditional Access in Entra ID. MFA is not implemented as an App-level authentication code.
 
-## 15. Permissões
+## 15. Permissions
 
-Grupos: `finance-admin`, `finance-manager`, `finance-employee`.
+Groups: `finance-admin`, `finance-manager`, `finance-employee`.
 
-RLS e masks: `sql/security/`. Mapeamento em `user_access`.
+RLS and data masking: `sql/security/`. User-to-access mapping is stored in `user_access`.
 
-## 16. Execução local
+## 16. Local Execution
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -144,14 +144,14 @@ python jobs/run_step.py --step insights
 streamlit run app/app.py
 ```
 
-Docker (somente Python, testes e App local — sem emular Spark/MLflow):
+Docker (Python, tests, and local App only — does not emulate Spark or MLflow):
 
 ```bash
 docker compose run --rm tests
 docker compose up finance-dev
 ```
 
-## 17. Deploy
+## 17. Deployment
 
 ```bash
 databricks bundle deploy -t dev
@@ -159,7 +159,7 @@ databricks bundle run finance_monthly_pipeline -t dev
 databricks bundle run finance_app -t dev
 ```
 
-## 18. Testes
+## 18. Tests
 
 ```bash
 pytest -m unit
@@ -169,16 +169,16 @@ FINANCE_RUN_INTEGRATION=1 pytest -m integration
 
 ## 19. Troubleshooting
 
-| Sintoma | Ação |
+| Symptom | Action |
 |---|---|
-| MCP Databricks em error | `databricks auth login` e recarregar MCP |
-| Profile Invalid | mesmo comando acima |
-| Quality gate failed | ver `ingestion_errors` |
-| MLflow experiment missing | criar `/Shared/financial-analytics` |
-| App sem dados | rodar ingestão; conferir grants do App SP |
-| SQL da IA bloqueado | esperado para DML/DDL |
-| RLS sem efeito | grupos precisam ser **account groups** |
+| Databricks MCP error | Run `databricks auth login` and reload MCP |
+| Invalid Profile | Run the same command above |
+| Quality gate failed | Check `ingestion_errors` |
+| MLflow experiment missing | Create `/Shared/financial-analytics` |
+| App has no data | Run ingestion and check the App service principal grants |
+| AI SQL query blocked | Expected behavior for DML/DDL operations |
+| RLS not working | Groups must be **account groups** |
 
-## Dados reais
+## Real Data
 
 [docs/replace-synthetic-data.md](docs/replace-synthetic-data.md)
