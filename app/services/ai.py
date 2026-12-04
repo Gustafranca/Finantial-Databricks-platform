@@ -71,8 +71,9 @@ Não invente números fora da tabela. Se estiver vazia, diga que não há dados 
 2 a 6 frases. Destaque os valores principais."""
 
 SYSTEM_INSIGHT = (
-    "Reescreva os fatos abaixo em 3-5 frases em português. Não invente números. "
-    "Use apenas os valores fornecidos."
+    "Reescreva os fatos abaixo em 3-5 frases em português, como um resumo para a diretoria. "
+    "Copie cada número exatamente como está escrito (valores em R$ e porcentagens já "
+    "formatados). Não calcule, não converta e não invente números."
 )
 
 
@@ -470,7 +471,7 @@ def monthly_insight_text(transactions: pd.DataFrame, predictions: pd.DataFrame) 
     narrative, _ = _llm(
         [
             {"role": "system", "content": SYSTEM_INSIGHT},
-            {"role": "user", "content": json.dumps(facts, ensure_ascii=False, default=str)},
+            {"role": "user", "content": "\n".join(f"- {b}" for b in bullets)},
         ],
         max_tokens=500,
     )

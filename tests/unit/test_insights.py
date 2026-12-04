@@ -33,3 +33,23 @@ def test_chat_context_is_compact_and_real():
     assert dept_sum == pytest.approx(facts["current_total"], rel=1e-6)
     dumped = str(context)
     assert "transaction_id" not in dumped
+
+
+@pytest.mark.unit
+def test_bullets_use_brazilian_percentages_not_raw_fractions():
+    from finance_platform.insights import facts_to_bullets
+
+    facts = {
+        "current_month": "2026-11",
+        "previous_month": "2026-10",
+        "current_total": 938631.88,
+        "mom_change_pct": -0.0049,
+        "top_category": {"name": "Consultoria", "amount": 323489.33},
+        "top_department": {"name": "Comercial", "amount": 264704.99},
+        "fastest_growing_category": {"name": "Treinamento", "change_pct": 0.9794, "amount": 1.0},
+    }
+    text = " ".join(facts_to_bullets(facts))
+    assert "R$ 938.631,88" in text
+    assert "caíram 0,5%" in text
+    assert "+97,9%" in text
+    assert "0,0049" not in text and "0.9794" not in text

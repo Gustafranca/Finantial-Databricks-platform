@@ -255,39 +255,58 @@ def build_chat_context(
     }
 
 
+def brl(value: float) -> str:
+    """R$ no formato brasileiro: R$ 938.631,88."""
+    return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def pct(fraction: float, signed: bool = False) -> str:
+    """Fração -> porcentagem brasileira: 0.979 -> 97,9%."""
+    text = f"{fraction * 100:+.1f}%" if signed else f"{abs(fraction) * 100:.1f}%"
+    return text.replace(".", ",")
+
+
 def facts_to_bullets(facts: dict) -> list[str]:
+    """Frases prontas, com números já formatados. São elas que vão para o LLM redigir:
+    o modelo nunca recebe frações cruas para converter (antes escrevia "-0,0049%" para -0,5%)."""
     if facts.get("error"):
         return ["Não há dados suficientes para gerar insights."]
     bullets: list[str] = []
     month = facts["current_month"]
-    bullets.append(f"Despesas totais de {month}: R$ {facts['current_total']:,.2f}.")
+    bullets.append(f"Despesas totais de {month}: {brl(facts['current_total'])}.")
     if facts.get("mom_change_pct") is not None:
-        pct = facts["mom_change_pct"] * 100
-        direction = "aumentaram" if pct >= 0 else "caíram"
-        bullets.append(f"As despesas {direction} {abs(pct):.1f}% em relação a {facts['previous_month']}.")
+        direction = "aumentaram" if facts["mom_change_pct"] >= 0 else "caíram"
+        bullets.append(
+            f"As despesas {direction} {pct(facts['mom_change_pct'])} "
+            f"em relação a {facts['previous_month']}."
+        )
     top_c = facts["top_category"]
-    bullets.append(f"Maior categoria: {top_c['name']} (R$ {top_c['amount']:,.2f}).")
+    bullets.append(f"Maior categoria: {top_c['name']} ({brl(top_c['amount'])}).")
     top_d = facts["top_department"]
-    bullets.append(f"Maior departamento: {top_d['name']} (R$ {top_d['amount']:,.2f}).")
+    bullets.append(f"Maior departamento: {top_d['name']} ({brl(top_d['amount'])}).")
     if facts.get("fastest_growing_category"):
         g = facts["fastest_growing_category"]
         bullets.append(
-            f"{g['name']} teve o maior crescimento entre categorias ({g['change_pct']*100:.1f}%)."
+            f"{g['name']} teve o maior crescimento entre categorias ({pct(g['change_pct'], True)})."
         )
     if facts.get("fastest_growing_department"):
         g = facts["fastest_growing_department"]
         bullets.append(
-            f"{g['name']} teve o maior crescimento entre departamentos ({g['change_pct']*100:.1f}%)."
+            f"{g['name']} teve o maior crescimento entre departamentos "
+            f"({pct(g['change_pct'], True)})."
         )
     if facts.get("forecast_gap"):
         gap = facts["forecast_gap"]
         bullets.append(
-            f"Previsto vs realizado: previsto R$ {gap['predicted_total']:,.2f}, "
-            f"realizado R$ {gap['actual_total']:,.2f}, diferença R$ {gap['difference']:,.2f}."
+            f"Previsto vs realizado: previsto {brl(gap['predicted_total'])}, "
+            f"realizado {brl(gap['actual_total'])}, diferença {brl(gap['difference'])}."
         )
     if facts.get("anomalies"):
         a = facts["anomalies"][0]
+        z = f"{abs(a['zscore']):.1f}".replace(".", ",")
+        side = "acima" if a["zscore"] > 0 else "abaixo"
         bullets.append(
-            f"Anomalia: {a['department']}/{a['category']} em R$ {a['amount']:,.2f} (z={a['zscore']})."
+            f"Fora do padrão: {a['department']}/{a['category']} com {brl(a['amount'])}, "
+            f"{z} desvios-padrão {side} da média histórica."
         )
     return bullets
