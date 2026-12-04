@@ -9,7 +9,7 @@ description = "Plataforma Databricks de análise de despesas empresariais"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "pandas>=2.2",
+  "pandas>=2.2,<3",  # Spark (createDataFrame) ainda não aceita as strings pyarrow do pandas 3
   "numpy>=1.26",
   "xgboost>=2.0",
   "scikit-learn>=1.4",
@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 app = [
-  "streamlit>=1.36",
+  "streamlit>=1.42",
   "plotly>=5.22",
   "databricks-sdk>=0.36",
   "databricks-sql-connector>=3.4",

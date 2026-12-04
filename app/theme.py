@@ -79,7 +79,11 @@ def kpi_card(col, label: str, value: str, sub: str = "", tone: str = "") -> None
 
 def narrative(text: str, key: str = "fi-narrative") -> None:
     """Texto gerado (LLM ou tabela) renderizado como markdown, nunca como HTML cru."""
-    with st.container(border=True, key=key):
+    try:
+        box = st.container(border=True, key=key)
+    except TypeError:  # Streamlit < 1.40 não aceita key; perde só o estilo da borda
+        box = st.container(border=True)
+    with box:
         st.markdown(text)
 
 
