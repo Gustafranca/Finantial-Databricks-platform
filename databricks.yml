@@ -14,7 +14,14 @@ variables:
   warehouse_id:
     description: SQL Warehouse ID (BUNDLE_VAR_warehouse_id ou --var warehouse_id=)
   llm_endpoint:
+    description: Foundation model usado pelo App (insights e chat)
     default: databricks-meta-llama-3-3-70b-instruct
+  app_name:
+    description: "Nome do App: minúsculas, dígitos e hífens; até 30 caracteres"
+    default: finance-insights-app
+  generate_synthetic:
+    description: "true = o job gera CSVs sintéticos antes de ingerir (dev/demo). Em prod: false."
+    default: "true"
 
 sync:
   exclude:
@@ -45,3 +52,9 @@ targets:
     mode: production
     workspace:
       root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      generate_synthetic: "false"
+    # Antes do primeiro deploy em prod, rode como service principal (não como quem fez o deploy):
+    # run_as:
+    #   service_principal_name: <application-id do SP de produção>
+    # e inclua o SP em finance.user_access (o row filter também vale para o job).

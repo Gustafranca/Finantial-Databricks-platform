@@ -1,7 +1,6 @@
 from datetime import date
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 from finance_platform.generate import generate_dataset, write_monthly_csvs

@@ -33,24 +33,12 @@ from finance_platform.config import get_settings
 from finance_platform.insights import build_chat_context, compute_monthly_facts, facts_to_bullets
 from finance_platform.schema import CATEGORIES, DEPARTMENTS
 from finance_platform.sql_guard import UnsafeSQLError, sanitize_sql
-
-from services.databricks_client import local_mode, query, table
+from services.databricks_client import local_mode, query
 
 
 def _brl(value: float) -> str:
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-
-ALLOWED_TABLES = (
-    table("transactions"),
-    table("predictions"),
-    table("monthly_insights"),
-    table("model_metrics"),
-    "transactions",
-    "predictions",
-    "monthly_insights",
-    "model_metrics",
-)
 
 SHORT_TABLES = ("transactions", "predictions", "monthly_insights", "model_metrics")
 
@@ -318,7 +306,12 @@ def _prepare_sql(sql_text: str) -> str:
     settings = get_settings()
     stripped = _strip_fences(sql_text)
     qualified = qualify_sql(stripped, settings.catalog, settings.schema)
-    return sanitize_sql(qualified, allowed_tables=ALLOWED_TABLES)
+    return sanitize_sql(
+        qualified,
+        allowed_tables=tuple(f"{settings.catalog}.{settings.schema}.{t}" for t in SHORT_TABLES),
+        default_namespace=(settings.catalog, settings.schema),
+        max_rows=1000,
+    )
 
 
 def _run_sql(question: str, sql_text: str) -> dict:

@@ -8,6 +8,7 @@ def render(transactions: pd.DataFrame) -> dict:
     departments = sorted(transactions["department"].dropna().unique().tolist()) if not transactions.empty else []
     categories = sorted(transactions["category"].dropna().unique().tolist()) if not transactions.empty else []
     vendors = sorted(transactions["vendor"].dropna().unique().tolist()) if not transactions.empty else []
+    vendors = [v for v in vendors if v != "VENDOR-****"]  # coluna mascarada para o perfil
 
     min_date = pd.to_datetime(transactions["date"]).min() if not transactions.empty else None
     max_date = pd.to_datetime(transactions["date"]).max() if not transactions.empty else None
@@ -20,7 +21,12 @@ def render(transactions: pd.DataFrame) -> dict:
     with c3:
         selected_cat = st.multiselect("Categoria", categories, placeholder="Escolher opções")
     with c4:
-        selected_vendor = st.multiselect("Fornecedor", vendors, placeholder="Escolher opções")
+        selected_vendor = st.multiselect(
+            "Fornecedor",
+            vendors,
+            placeholder="Escolher opções" if vendors else "Mascarado para o seu perfil",
+            disabled=not vendors,
+        )
 
     start = end = None
     if isinstance(period, (list, tuple)) and len(period) == 2:

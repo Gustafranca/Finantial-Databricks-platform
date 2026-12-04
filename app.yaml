@@ -1,14 +1,14 @@
+# Configuração do Databricks App. Catálogo, schema e endpoint vêm dos recursos
+# declarados em resources/app.yml (valueFrom), nunca de valores fixos aqui.
 command: ["streamlit", "run", "app/app.py"]
 env:
   - name: STREAMLIT_GATHER_USAGE_STATS
     value: "false"
   - name: PYTHONPATH
     value: "src"
-  - name: FINANCE_CATALOG
-    value: "financial_analytics"
-  - name: FINANCE_SCHEMA
-    value: "finance"
   - name: DATABRICKS_WAREHOUSE_ID
     valueFrom: sql-warehouse
+  - name: FINANCE_TRANSACTIONS_TABLE # catalog.schema.transactions
+    valueFrom: transactions
   - name: DATABRICKS_LLM_ENDPOINT
-    value: "databricks-meta-llama-3-3-70b-instruct"
+    valueFrom: llm-endpoint

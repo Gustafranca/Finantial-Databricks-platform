@@ -1,9 +1,13 @@
 resources:
   apps:
     finance_app:
-      name: finance-insights-app
+      name: ${var.app_name}
       description: Dashboard e IA de despesas empresariais
       source_code_path: ..
+      # Autorização do usuário: as consultas SQL rodam com a identidade de quem abriu o App,
+      # então row filters e column masks do Unity Catalog valem por pessoa.
+      user_api_scopes:
+        - sql
       resources:
         - name: sql-warehouse
           sql_warehouse:
@@ -33,8 +37,3 @@ resources:
             securable_type: TABLE
             securable_full_name: ${var.catalog}.${var.schema}.model_metrics
             permission: SELECT
-        - name: raw-volume
-          uc_securable:
-            securable_type: VOLUME
-            securable_full_name: ${var.catalog}.${var.schema}.finance_raw
-            permission: READ_VOLUME

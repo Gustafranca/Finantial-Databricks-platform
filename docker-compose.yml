@@ -1,6 +1,8 @@
 services:
   finance-dev:
-    build: .
+    build:
+      context: .
+      target: base
     ports:
       - "8501:8501"
     environment:
@@ -13,7 +15,9 @@ services:
     command: streamlit run app/app.py --server.port=8501 --server.address=0.0.0.0
 
   tests:
-    build: .
+    build:
+      context: .
+      target: test
     environment:
       FINANCE_LOCAL_MODE: "true"
     command: pytest -m "unit or e2e"

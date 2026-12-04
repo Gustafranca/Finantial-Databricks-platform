@@ -12,14 +12,21 @@ dbutils.widgets.text("catalog", "financial_analytics")
 dbutils.widgets.text("schema", "finance")
 dbutils.widgets.text("volume", "finance_raw")
 dbutils.widgets.text("start", "2024-01")
-dbutils.widgets.text("end", "2026-07")
+dbutils.widgets.text("end", "")  # vazio = último mês fechado
 dbutils.widgets.text("rows_per_month", "200")
 
 CATALOG = dbutils.widgets.get("catalog")
 SCHEMA = dbutils.widgets.get("schema")
 VOLUME = dbutils.widgets.get("volume")
 START = dbutils.widgets.get("start")
-END = dbutils.widgets.get("end")
+from datetime import date
+
+def _last_closed_month() -> str:
+    today = date.today()
+    year, month = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+    return f"{year}-{month:02d}"
+
+END = dbutils.widgets.get("end").strip() or _last_closed_month()
 ROWS_PER_MONTH = int(dbutils.widgets.get("rows_per_month"))
 VOLUME_PATH = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}"
 

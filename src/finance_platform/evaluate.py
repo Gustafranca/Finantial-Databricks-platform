@@ -25,25 +25,33 @@ def persist_metrics(
     train_rows: int,
     valid_rows: int,
     settings: Settings | None = None,
+    run_id: str | None = None,
+    persist: bool = True,
 ) -> pd.DataFrame:
+    """Uma linha por versão treinada. model_version = versão no Unity Catalog."""
     settings = settings or get_settings()
     row = pd.DataFrame(
         [
             {
-                "generated_at": datetime.now(timezone.utc).isoformat(),
-                "model_version": model_version,
+                "generated_at": datetime.now(timezone.utc),
+                "model_version": str(model_version),
+                "run_id": run_id,
                 "mae": metrics["mae"],
                 "rmse": metrics["rmse"],
                 "r2": metrics["r2"],
+                "baseline_mae": metrics.get("baseline_mae"),
                 "train_rows": train_rows,
                 "valid_rows": valid_rows,
             }
         ]
     )
+    if not persist:
+        return row
     try:
         from pyspark.sql import SparkSession
     except ImportError:
         return row
-    spark = SparkSession.builder.getOrCreate()
-    spark.createDataFrame(row).write.mode("append").saveAsTable(settings.table("model_metrics"))
+    from finance_platform.delta import append
+
+    append(SparkSession.builder.getOrCreate(), row, settings.table("model_metrics"))
     return row

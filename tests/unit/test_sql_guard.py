@@ -37,3 +37,44 @@ def test_rejects_unknown_table():
             "SELECT * FROM hive_metastore.default.secret",
             allowed_tables=("financial_analytics.finance.transactions",),
         )
+
+
+ALLOWED = (
+    "financial_analytics.finance.transactions",
+    "financial_analytics.finance.predictions",
+)
+NS = ("financial_analytics", "finance")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # mesmo nome de tabela em outro catálogo/schema
+        "SELECT * FROM other_catalog.hr.transactions",
+        # segunda tabela num join com vírgula
+        "SELECT * FROM transactions t, financial_analytics.finance.user_access u",
+        # tabela proibida escondida numa subconsulta
+        "SELECT * FROM (SELECT * FROM financial_analytics.finance.user_access) x",
+        # funções com custo/efeito colateral
+        "SELECT ai_query('databricks-llama-4-maverick', vendor) FROM transactions",
+        "SELECT http_request('https://example.com')",
+        "SELECT * FROM read_files('/Volumes/financial_analytics/finance/finance_raw')",
+        "SHOW TABLES",
+    ],
+)
+def test_blocks_bypasses(sql: str):
+    with pytest.raises(UnsafeSQLError):
+        sanitize_sql(sql, allowed_tables=ALLOWED, default_namespace=NS)
+
+
+@pytest.mark.unit
+def test_allows_harmless_functions_and_qualifies_short_names():
+    out = sanitize_sql(
+        "WITH m AS (SELECT replace(vendor, 'a', 'b') v, amount FROM transactions) "
+        "SELECT v, sum(amount) FROM m GROUP BY v",
+        allowed_tables=ALLOWED,
+        default_namespace=NS,
+    )
+    assert "financial_analytics.finance.transactions" in out
+    assert out.rstrip().upper().endswith("LIMIT 1000")

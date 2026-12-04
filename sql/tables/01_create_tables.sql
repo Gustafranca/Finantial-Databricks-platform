@@ -24,20 +24,22 @@ CREATE TABLE IF NOT EXISTS financial_analytics.finance.predictions (
   department STRING,
   category STRING,
   predicted_amount DOUBLE,
-  model_version STRING,
+  model_version STRING COMMENT 'Versão do modelo no Unity Catalog',
   generated_at TIMESTAMP
 )
 USING DELTA
-COMMENT 'Previsão mensal de despesas por departamento e categoria';
+COMMENT 'Histórico de previsões mensais por departamento e categoria. Uma geração por target_month.';
 
 CREATE TABLE IF NOT EXISTS financial_analytics.finance.model_metrics (
   generated_at TIMESTAMP,
-  model_version STRING,
+  model_version STRING COMMENT 'Versão do modelo no Unity Catalog',
   mae DOUBLE,
   rmse DOUBLE,
   r2 DOUBLE,
   train_rows INT,
-  valid_rows INT
+  valid_rows INT,
+  run_id STRING COMMENT 'MLflow run',
+  baseline_mae DOUBLE COMMENT 'MAE do baseline ingênuo (mês anterior) na mesma validação'
 )
 USING DELTA
 COMMENT 'Métricas de avaliação por versão do modelo';
@@ -58,7 +60,7 @@ COMMENT 'Observabilidade das execuções do pipeline mensal';
 
 CREATE TABLE IF NOT EXISTS financial_analytics.finance.ingestion_errors (
   transaction_id STRING,
-  date TIMESTAMP,
+  date DATE,
   employee_id STRING,
   department STRING,
   category STRING,
@@ -92,10 +94,10 @@ CREATE TABLE IF NOT EXISTS financial_analytics.finance.monthly_insights (
   facts_json STRING,
   bullets STRING,
   generated_at TIMESTAMP,
-  model_version STRING
+  model_version STRING COMMENT 'Versão do modelo no Unity Catalog'
 )
 USING DELTA
-COMMENT 'Insights do mês derivados de agregações reais';
+COMMENT 'Insights do mês derivados de agregações reais. Uma linha por insight_month.';
 
 CREATE TABLE IF NOT EXISTS financial_analytics.finance.user_access (
   user_email STRING NOT NULL,

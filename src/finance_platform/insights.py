@@ -14,12 +14,28 @@ def _month_totals(monthly: pd.DataFrame, month_start: pd.Timestamp) -> pd.DataFr
     return monthly.loc[monthly["month_start"] == month_start].copy()
 
 
+def latest_predictions(predictions: pd.DataFrame | None) -> pd.DataFrame:
+    """Uma previsão por mês-alvo/série: a gerada por último (re-execuções substituem)."""
+    if predictions is None or predictions.empty:
+        return pd.DataFrame(columns=["target_month", "department", "category", "predicted_amount"])
+    pred = predictions.copy()
+    pred["target_month"] = pred["target_month"].astype(str)
+    pred["predicted_amount"] = pd.to_numeric(pred["predicted_amount"], errors="coerce")
+    if "generated_at" in pred.columns:
+        pred["generated_at"] = pd.to_datetime(pred["generated_at"], errors="coerce")
+        newest = pred.groupby("target_month")["generated_at"].transform("max")
+        pred = pred.loc[pred["generated_at"].eq(newest) | newest.isna()]
+    return pred.reset_index(drop=True)
+
+
 def compute_monthly_facts(
-    transactions: pd.DataFrame,
+    transactions: pd.DataFrame | None,
     predictions: pd.DataFrame | None = None,
+    monthly: pd.DataFrame | None = None,
 ) -> dict:
-    tx = coerce_transactions(transactions)
-    monthly = aggregate_monthly(tx)
+    """Fatos do último mês. Aceita transações brutas ou agregados mensais."""
+    if monthly is None:
+        monthly = aggregate_monthly(coerce_transactions(transactions))
     if monthly.empty:
         return {"error": "sem_dados"}
 
@@ -56,9 +72,8 @@ def compute_monthly_facts(
         growth_dept = max(dept_growth, key=lambda x: x[1]) if dept_growth else None
 
     forecast_gap = None
-    if predictions is not None and not predictions.empty:
-        pred = predictions.copy()
-        pred["target_month"] = pred["target_month"].astype(str)
+    pred = latest_predictions(predictions)
+    if not pred.empty:
         current_key = pd.Timestamp(current).strftime("%Y-%m")
         matched = pred.loc[pred["target_month"] == current_key]
         if not matched.empty:
@@ -72,12 +87,15 @@ def compute_monthly_facts(
                 else None,
             }
 
-    monthly_mean = monthly.groupby(["department", "category"])["amount"].transform("mean")
-    monthly_std = monthly.groupby(["department", "category"])["amount"].transform("std").fillna(0)
-    flagged = monthly.assign(z=((monthly["amount"] - monthly_mean) / monthly_std.replace(0, pd.NA)))
-    anomalies = flagged.loc[
-        (flagged["month_start"] == current) & (flagged["z"].abs() >= 2)
-    ][["department", "category", "amount", "z"]]
+    # z-score do mês atual contra o histórico ANTERIOR (o próprio mês não entra na média)
+    history = monthly.loc[monthly["month_start"] < current]
+    stats = history.groupby(["department", "category"])["amount"].agg(["mean", "std"]).reset_index()
+    flagged = current_rows.merge(stats, on=["department", "category"], how="inner")
+    flagged = flagged.loc[flagged["std"].fillna(0) > 0]
+    flagged = flagged.assign(z=(flagged["amount"] - flagged["mean"]) / flagged["std"])
+    anomalies = flagged.loc[flagged["z"].abs() >= 2].sort_values("z", key=abs, ascending=False)[
+        ["department", "category", "amount", "z"]
+    ]
 
     return {
         "current_month": pd.Timestamp(current).strftime("%Y-%m"),
@@ -209,9 +227,8 @@ def build_chat_context(
     )
 
     pred_rows: list[dict] = []
-    if predictions is not None and not predictions.empty:
-        pred = predictions.copy()
-        pred["predicted_amount"] = pd.to_numeric(pred["predicted_amount"], errors="coerce")
+    pred = latest_predictions(predictions)
+    if not pred.empty:
         grouped = (
             pred.dropna(subset=["predicted_amount"])
             .groupby(["target_month", "department"], as_index=False)["predicted_amount"]

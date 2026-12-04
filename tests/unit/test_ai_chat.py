@@ -10,8 +10,9 @@ app_dir = ROOT / "app"
 if str(app_dir) not in sys.path:
     sys.path.insert(0, str(app_dir))
 
-from finance_platform.generate import generate_dataset
 from services.ai import answer_question, parse_llm_plan, qualify_sql
+
+from finance_platform.generate import generate_dataset
 
 
 @pytest.mark.unit
