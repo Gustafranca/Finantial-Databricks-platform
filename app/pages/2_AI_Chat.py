@@ -18,7 +18,7 @@ st.set_page_config(
 )
 apply(
     "Pergunte aos dados",
-    "A IA gera SQL somente de leitura. DROP/DELETE/UPDATE/INSERT/ALTER/TRUNCATE são bloqueados.",
+    "Pergunte em português. A IA consulta as despesas e responde — não é preciso saber SQL.",
 )
 
 try:
@@ -39,6 +39,7 @@ examples = [
     "Qual foi a diferença entre o previsto e o realizado?",
     "Quais despesas estão fora do padrão?",
     "Por que as despesas aumentaram este mês?",
+    "Quais foram os maiores fornecedores do mês?",
 ]
 st.caption("Exemplos: " + " · ".join(examples))
 
@@ -50,9 +51,12 @@ if st.button("Perguntar") and question.strip():
         st.error(f"Falha ao responder: {type(exc).__name__}: {exc}")
         st.stop()
     st.markdown(f'<div class="fi-narrative">{result["answer"]}</div>', unsafe_allow_html=True)
-    if result.get("sql"):
-        st.code(result["sql"], language="sql")
-    if result.get("rows") is not None:
-        st.dataframe(result["rows"].head(50), use_container_width=True, hide_index=True)
+    if result.get("sql") or result.get("rows") is not None:
+        with st.expander("Como a consulta foi feita", expanded=False):
+            if result.get("sql"):
+                st.code(result["sql"], language="sql")
+            if result.get("rows") is not None:
+                st.dataframe(result["rows"].head(50), use_container_width=True, hide_index=True)
     note = result.get("note")
-    st.caption(f"modo: {result['mode']}" + (f" · {note}" if note else ""))
+    if note and result.get("mode") in {"blocked", "sql_error", "dados"}:
+        st.caption(f"Fonte: dados carregados" + (f" · {note}" if note else ""))

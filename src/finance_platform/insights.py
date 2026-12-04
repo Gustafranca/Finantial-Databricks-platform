@@ -121,6 +121,123 @@ def compute_monthly_facts(
     }
 
 
+def _records(frame: pd.DataFrame, money_cols: tuple[str, ...] = ("amount",), limit: int | None = None) -> list[dict]:
+    work = frame.head(limit) if limit is not None else frame
+    rows: list[dict] = []
+    for rec in work.to_dict(orient="records"):
+        out: dict = {}
+        for key, value in rec.items():
+            if key in money_cols or key.endswith("_amount") or key in {"current", "previous", "predicted_amount"}:
+                out[key] = None if pd.isna(value) else round(float(value), 2)
+            elif key == "mom_pct" and value is not None and not pd.isna(value):
+                out[key] = round(float(value), 4)
+            elif hasattr(value, "strftime"):
+                out[key] = value.strftime("%Y-%m") if key in {"month", "month_start", "target_month"} else str(value)
+            else:
+                out[key] = None if pd.isna(value) else value
+        rows.append(out)
+    return rows
+
+
+def _mom_breakdown(transactions: pd.DataFrame, column: str) -> list[dict]:
+    work = transactions.copy()
+    work["month"] = pd.to_datetime(work["date"]).dt.to_period("M")
+    months = sorted(work["month"].unique())
+    if not months:
+        return []
+    current = months[-1]
+    previous = months[-2] if len(months) > 1 else None
+    now = work.loc[work["month"] == current].groupby(column)["amount"].sum()
+    prev = (
+        work.loc[work["month"] == previous].groupby(column)["amount"].sum()
+        if previous is not None
+        else pd.Series(dtype=float)
+    )
+    rows: list[dict] = []
+    for key, value in now.items():
+        base = float(prev.get(key, 0.0)) if previous is not None else None
+        rows.append(
+            {
+                column: str(key),
+                "current": round(float(value), 2),
+                "previous": round(base, 2) if base is not None else None,
+                "mom_pct": round((float(value) - base) / base, 4) if base else None,
+            }
+        )
+    return sorted(rows, key=lambda item: item["current"], reverse=True)
+
+
+def build_chat_context(
+    transactions: pd.DataFrame,
+    predictions: pd.DataFrame | None = None,
+) -> dict:
+    """Agregações compactas para o LLM — nunca o dataset bruto."""
+    tx = coerce_transactions(transactions)
+    tx = tx.dropna(subset=["date", "amount"])
+    if tx.empty:
+        return {"error": "sem_dados"}
+
+    facts = compute_monthly_facts(tx, predictions)
+    facts.pop("generated_at", None)
+    if facts.get("anomalies"):
+        facts["anomalies"] = facts["anomalies"][:8]
+
+    dates = pd.to_datetime(tx["date"])
+    monthly = aggregate_monthly(tx)
+    month_period = dates.dt.to_period("M")
+    current_month = sorted(month_period.unique())[-1]
+    current_tx = tx.loc[month_period == current_month]
+
+    monthly_totals = (
+        monthly.groupby("month_start", as_index=False)["amount"]
+        .sum()
+        .assign(month=lambda frame: pd.to_datetime(frame["month_start"]).dt.strftime("%Y-%m"))
+        [["month", "amount"]]
+    )
+    top_vendors = (
+        current_tx.groupby("vendor", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
+    )
+    top_pairs = (
+        current_tx.groupby(["department", "category"], as_index=False)["amount"]
+        .sum()
+        .sort_values("amount", ascending=False)
+    )
+    payments = (
+        current_tx.groupby("payment_method", as_index=False)["amount"]
+        .sum()
+        .sort_values("amount", ascending=False)
+    )
+
+    pred_rows: list[dict] = []
+    if predictions is not None and not predictions.empty:
+        pred = predictions.copy()
+        pred["predicted_amount"] = pd.to_numeric(pred["predicted_amount"], errors="coerce")
+        grouped = (
+            pred.dropna(subset=["predicted_amount"])
+            .groupby(["target_month", "department"], as_index=False)["predicted_amount"]
+            .sum()
+            .sort_values(["target_month", "predicted_amount"], ascending=[True, False])
+        )
+        pred_rows = _records(grouped, money_cols=("predicted_amount",), limit=48)
+
+    return {
+        "n_transactions": int(len(tx)),
+        "date_min": dates.min().strftime("%Y-%m-%d"),
+        "date_max": dates.max().strftime("%Y-%m-%d"),
+        "current_month": str(current_month),
+        "departments": sorted(tx["department"].dropna().astype(str).unique().tolist()),
+        "categories": sorted(tx["category"].dropna().astype(str).unique().tolist()),
+        "facts": facts,
+        "by_department": _mom_breakdown(tx, "department"),
+        "by_category": _mom_breakdown(tx, "category"),
+        "monthly_totals": _records(monthly_totals),
+        "top_vendors_current_month": _records(top_vendors, limit=15),
+        "top_department_category_current_month": _records(top_pairs, limit=20),
+        "payment_methods_current_month": _records(payments),
+        "predictions_by_department": pred_rows,
+    }
+
+
 def facts_to_bullets(facts: dict) -> list[str]:
     if facts.get("error"):
         return ["Não há dados suficientes para gerar insights."]

@@ -1,4 +1,4 @@
-"""IA: fatos agregados + SQL somente leitura. Não envia o dataset bruto ao LLM."""
+"""IA: pergunta em português → consulta (SQL ou agregações) → resposta. Sem dataset bruto no LLM."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import pandas as pd
 
@@ -28,7 +30,7 @@ def _ensure_src() -> None:
 _ensure_src()
 
 from finance_platform.config import get_settings
-from finance_platform.insights import compute_monthly_facts, facts_to_bullets
+from finance_platform.insights import build_chat_context, compute_monthly_facts, facts_to_bullets
 from finance_platform.schema import CATEGORIES, DEPARTMENTS
 from finance_platform.sql_guard import UnsafeSQLError, sanitize_sql
 
@@ -37,6 +39,7 @@ from services.databricks_client import local_mode, query, table
 
 def _brl(value: float) -> str:
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
 
 ALLOWED_TABLES = (
     table("transactions"),
@@ -49,47 +52,131 @@ ALLOWED_TABLES = (
     "model_metrics",
 )
 
-SYSTEM_SQL = """Você gera SQL Databricks apenas de leitura.
-Regras:
+SHORT_TABLES = ("transactions", "predictions", "monthly_insights", "model_metrics")
+
+SYSTEM_PLAN = """Você é analista financeiro. O usuário não sabe SQL.
+Recebe a pergunta e um JSON com agregações já calculadas nas tabelas de despesas.
+Não invente números. Use só o JSON ou SQL nas tabelas permitidas.
+
+Responda SOMENTE com JSON válido, um destes formatos:
+{"mode":"answer","text":"resposta em português, clara, com os valores do JSON"}
+{"mode":"sql","sql":"SELECT ..."}
+
+Use mode=answer quando o JSON bastar (totais, ranking, MoM, previsto vs realizado, anomalias, fornecedores do mês, comparação de departamentos/categorias).
+Use mode=sql só se a pergunta exigir um recorte que não está no JSON (dia específico, um vendor fora do top, employee_id, payment_method detalhado, mês antigo).
+
+SQL:
 - Apenas SELECT ou WITH
 - Proibido: DROP DELETE UPDATE INSERT ALTER TRUNCATE MERGE CREATE GRANT
-- Use somente estas tabelas:
+- Tabelas:
   financial_analytics.finance.transactions
+    (transaction_id, date, employee_id, department, category, vendor, amount, payment_method, cost_center)
   financial_analytics.finance.predictions
+    (prediction_date, target_month, department, category, predicted_amount, model_version, generated_at)
   financial_analytics.finance.monthly_insights
   financial_analytics.finance.model_metrics
-- Colunas de transactions: transaction_id, date, employee_id, department, category, vendor, amount, payment_method, cost_center
-- Colunas de predictions: prediction_date, target_month, department, category, predicted_amount, model_version, generated_at
-- Responda SOMENTE com o SQL, sem markdown.
+- Prefira date_trunc('MONTH', date) para mês. Sem markdown.
 """
+
+SYSTEM_EXPLAIN = """Explique o resultado da consulta em português, para quem não sabe SQL.
+Não invente números fora da tabela. Se estiver vazia, diga que não há dados para esse recorte.
+2 a 6 frases. Destaque os valores principais."""
+
+SYSTEM_INSIGHT = (
+    "Reescreva os fatos abaixo em 3-5 frases em português. Não invente números. "
+    "Use apenas os valores fornecidos."
+)
 
 
 def _extract_llm_text(response) -> str:
+    if isinstance(response, dict):
+        payload = response
+    elif hasattr(response, "as_dict"):
+        try:
+            payload = response.as_dict()
+        except Exception:
+            payload = None
+    else:
+        payload = None
+
+    if isinstance(payload, dict):
+        choices = payload.get("choices") or []
+        if choices:
+            first = choices[0] if isinstance(choices[0], dict) else {}
+            message = first.get("message") or {}
+            content = message.get("content") if isinstance(message, dict) else None
+            text = _content_to_text(content) or _content_to_text(first.get("text"))
+            if text:
+                return text
+        predictions = payload.get("predictions")
+        if predictions:
+            first = predictions[0]
+            if isinstance(first, dict):
+                candidates = first.get("candidates")
+                if candidates and isinstance(candidates[0], dict):
+                    return str(candidates[0].get("text") or candidates[0].get("content") or "").strip()
+                return str(first.get("text") or first.get("content") or first).strip()
+            return str(first).strip()
+
     choices = getattr(response, "choices", None)
     if choices:
         message = getattr(choices[0], "message", None)
         content = getattr(message, "content", None) if message is not None else None
-        if content:
-            return str(content).strip()
-        text = getattr(choices[0], "text", None)
+        text = _content_to_text(content)
         if text:
-            return str(text).strip()
+            return text
+        text = _content_to_text(getattr(choices[0], "text", None))
+        if text:
+            return text
     predictions = getattr(response, "predictions", None)
     if predictions:
         first = predictions[0]
         if isinstance(first, dict):
-            return str(first.get("candidates", first.get("text", first)) ).strip()
+            return str(first.get("candidates", first.get("text", first))).strip()
         return str(first).strip()
     return ""
 
 
-def _llm(messages: list[dict]) -> tuple[str, str | None]:
-    if local_mode() or os.getenv("FINANCE_DISABLE_LLM", "").lower() in {"1", "true"}:
+def _content_to_text(content) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                parts.append(str(item.get("text") or item.get("content") or ""))
+            else:
+                parts.append(str(item))
+        return " ".join(p for p in parts if p).strip()
+    return str(content).strip()
+
+
+def _llm_disabled() -> bool:
+    return os.getenv("FINANCE_DISABLE_LLM", "").lower() in {"1", "true", "yes"}
+
+
+def _llm(messages: list[dict], max_tokens: int = 900) -> tuple[str, str | None]:
+    if _llm_disabled():
         return "", "llm_desabilitado"
-    from databricks.sdk import WorkspaceClient
 
     settings = get_settings()
+    errors: list[str] = []
+    # HTTP first: o SDK 0.36+ falha ao parsear a resposta do foundation model (as_dict).
+    text = _llm_http(messages, settings.llm_endpoint, max_tokens, errors)
+    if text:
+        return text, None
+    text = _llm_sdk(messages, settings.llm_endpoint, max_tokens, errors)
+    if text:
+        return text, None
+    return "", "; ".join(errors) or "llm_sem_resposta"
+
+
+def _llm_sdk(messages: list[dict], endpoint: str, max_tokens: int, errors: list[str]) -> str:
     try:
+        from databricks.sdk import WorkspaceClient
+
         client = WorkspaceClient()
         try:
             from databricks.sdk.service.serving import ChatMessage, ChatMessageRole
@@ -104,28 +191,174 @@ def _llm(messages: list[dict]) -> tuple[str, str | None]:
                 for m in messages
             ]
             response = client.serving_endpoints.query(
-                name=settings.llm_endpoint,
+                name=endpoint,
                 messages=payload,
-                max_tokens=600,
+                max_tokens=max_tokens,
                 temperature=0.1,
             )
-        except Exception:
+        except Exception as inner:
+            errors.append(f"sdk_chat:{type(inner).__name__}")
             response = client.serving_endpoints.query(
-                name=settings.llm_endpoint,
+                name=endpoint,
                 messages=messages,
-                max_tokens=600,
+                max_tokens=max_tokens,
                 temperature=0.1,
             )
-        return _extract_llm_text(response), None
+        return _extract_llm_text(response)
     except Exception as exc:
-        return "", f"{type(exc).__name__}: {exc}"
+        errors.append(f"sdk:{type(exc).__name__}: {exc}")
+        return ""
 
 
-def _strip_sql_fences(sql_text: str) -> str:
-    cleaned = sql_text.strip()
-    cleaned = re.sub(r"^```(?:sql)?\s*", "", cleaned, flags=re.I)
+def _llm_http(messages: list[dict], endpoint: str, max_tokens: int, errors: list[str]) -> str:
+    try:
+        from databricks.sdk.core import Config
+
+        cfg = Config()
+        host = (cfg.host or os.environ.get("DATABRICKS_HOST") or "").rstrip("/")
+        if not host:
+            errors.append("http:sem_host")
+            return ""
+        if not host.startswith("http"):
+            host = f"https://{host}"
+        body = json.dumps(
+            {"messages": messages, "max_tokens": max_tokens, "temperature": 0.1}
+        ).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        headers.update(cfg.authenticate())
+        request = Request(
+            f"{host}/serving-endpoints/{endpoint}/invocations",
+            data=body,
+            headers=headers,
+            method="POST",
+        )
+        with urlopen(request, timeout=90) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return _extract_llm_text(payload)
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300] if exc.fp else ""
+        errors.append(f"http:{exc.code} {detail}".strip())
+        return ""
+    except (URLError, TimeoutError, Exception) as exc:
+        errors.append(f"http:{type(exc).__name__}: {exc}")
+        return ""
+
+
+def _strip_fences(text: str) -> str:
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json|sql)?\s*", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\s*```$", "", cleaned)
     return cleaned.strip()
+
+
+def parse_llm_plan(text: str) -> dict | None:
+    if not text or not text.strip():
+        return None
+    cleaned = _strip_fences(text)
+    data = None
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, flags=re.S)
+        if match:
+            try:
+                data = json.loads(match.group())
+            except json.JSONDecodeError:
+                data = None
+    if isinstance(data, dict):
+        mode = str(data.get("mode") or "").lower()
+        if mode == "answer" and str(data.get("text") or "").strip():
+            return {"mode": "answer", "text": str(data["text"]).strip()}
+        sql = data.get("sql") or data.get("query")
+        if mode == "sql" and str(sql or "").strip():
+            return {"mode": "sql", "sql": str(sql).strip()}
+        if str(data.get("text") or "").strip() and not sql:
+            return {"mode": "answer", "text": str(data["text"]).strip()}
+    if re.match(r"^\s*(SELECT|WITH)\b", cleaned, flags=re.I):
+        return {"mode": "sql", "sql": cleaned}
+    if len(cleaned) > 20:
+        return {"mode": "answer", "text": cleaned}
+    return None
+
+
+def qualify_sql(sql: str, catalog: str, schema: str) -> str:
+    qualified = sql
+    prefix = f"{catalog}.{schema}."
+    for name in SHORT_TABLES:
+        qualified = re.sub(
+            rf"\b(FROM|JOIN)\s+(?:[\w]+\.)?{name}\b",
+            rf"\1 {prefix}{name}",
+            qualified,
+            flags=re.I,
+        )
+        qualified = re.sub(
+            rf"\b(FROM|JOIN)\s+{re.escape(prefix)}{name}\b",
+            rf"\1 {prefix}{name}",
+            qualified,
+            flags=re.I,
+        )
+    return qualified
+
+
+def _rows_to_text(rows: pd.DataFrame) -> str:
+    if rows is None or rows.empty:
+        return "A consulta não retornou linhas."
+    preview = rows.head(12).copy()
+    for col in preview.columns:
+        if pd.api.types.is_numeric_dtype(preview[col]) and preview[col].abs().max() > 1:
+            preview[col] = preview[col].map(lambda v: _brl(float(v)) if pd.notna(v) else v)
+    lines = [" | ".join(str(c) for c in preview.columns)]
+    for rec in preview.to_dict(orient="records"):
+        lines.append(" | ".join(str(v) for v in rec.values()))
+    extra = f" ({len(rows)} linhas no total)" if len(rows) > 12 else ""
+    return "Resultado" + extra + ":\n" + "\n".join(lines)
+
+
+def _prepare_sql(sql_text: str) -> str:
+    settings = get_settings()
+    stripped = _strip_fences(sql_text)
+    qualified = qualify_sql(stripped, settings.catalog, settings.schema)
+    return sanitize_sql(qualified, allowed_tables=ALLOWED_TABLES)
+
+
+def _run_sql(question: str, sql_text: str) -> dict:
+    try:
+        safe_sql = _prepare_sql(sql_text)
+    except UnsafeSQLError as exc:
+        return {"ok": False, "sql": sql_text, "error": str(exc), "blocked": True}
+
+    if local_mode():
+        return {
+            "ok": False,
+            "sql": safe_sql,
+            "error": "SQL gerado, mas o warehouse não está disponível no modo local.",
+            "blocked": False,
+        }
+
+    try:
+        rows = query(safe_sql)
+    except Exception as exc:
+        return {"ok": False, "sql": safe_sql, "error": str(exc), "blocked": False}
+
+    explanation, _ = _llm(
+        [
+            {"role": "system", "content": SYSTEM_EXPLAIN},
+            {
+                "role": "user",
+                "content": (
+                    f"Pergunta: {question}\nSQL: {safe_sql}\n"
+                    f"Resultado (até 40 linhas): {rows.head(40).to_json(orient='records', date_format='iso')}"
+                ),
+            },
+        ],
+        max_tokens=700,
+    )
+    return {
+        "ok": True,
+        "sql": safe_sql,
+        "rows": rows,
+        "answer": explanation or _rows_to_text(rows),
+    }
 
 
 def _growth(frame: pd.DataFrame, column: str) -> tuple[str, float, float] | None:
@@ -243,12 +476,10 @@ def monthly_insight_text(transactions: pd.DataFrame, predictions: pd.DataFrame) 
     bullets = facts_to_bullets(facts)
     narrative, _ = _llm(
         [
-            {
-                "role": "system",
-                "content": "Reescreva os fatos abaixo em 3-5 frases em português. Não invente números. Use apenas os valores fornecidos.",
-            },
-            {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
-        ]
+            {"role": "system", "content": SYSTEM_INSIGHT},
+            {"role": "user", "content": json.dumps(facts, ensure_ascii=False, default=str)},
+        ],
+        max_tokens=500,
     )
     if not narrative:
         narrative = " ".join(bullets)
@@ -256,69 +487,91 @@ def monthly_insight_text(transactions: pd.DataFrame, predictions: pd.DataFrame) 
 
 
 def answer_question(question: str, transactions: pd.DataFrame, predictions: pd.DataFrame) -> dict:
-    data_answer = answer_from_data(question, transactions, predictions)
-    sql_text, llm_error = _llm(
+    fallback = answer_from_data(question, transactions, predictions)
+    context = build_chat_context(transactions, predictions)
+    plan_text, llm_error = _llm(
         [
-            {"role": "system", "content": SYSTEM_SQL},
-            {"role": "user", "content": question},
-        ]
+            {"role": "system", "content": SYSTEM_PLAN},
+            {
+                "role": "user",
+                "content": (
+                    f"Pergunta: {question}\n\n"
+                    f"Dados agregados:\n{json.dumps(context, ensure_ascii=False, default=str)}"
+                ),
+            },
+        ],
+        max_tokens=900,
     )
-    if not sql_text:
+    plan = parse_llm_plan(plan_text)
+    if not plan:
         return {
             "sql": None,
             "rows": None,
-            "answer": data_answer,
+            "answer": fallback,
             "mode": "dados",
             "note": llm_error,
         }
 
-    try:
-        safe_sql = sanitize_sql(_strip_sql_fences(sql_text), allowed_tables=ALLOWED_TABLES)
-    except UnsafeSQLError as exc:
+    if plan["mode"] == "answer":
         return {
-            "sql": sql_text,
+            "sql": None,
             "rows": None,
-            "answer": data_answer,
-            "mode": "blocked",
-            "note": str(exc),
+            "answer": plan["text"],
+            "mode": "ia",
+            "note": None,
         }
 
-    if local_mode():
+    executed = _run_sql(question, plan["sql"])
+    if executed.get("ok"):
         return {
-            "sql": safe_sql,
-            "rows": None,
-            "answer": data_answer,
-            "mode": "dados",
-            "note": "SQL gerado, execução no warehouse desabilitada no modo local.",
+            "sql": executed["sql"],
+            "rows": executed["rows"],
+            "answer": executed["answer"],
+            "mode": "sql",
+            "note": None,
         }
 
-    try:
-        rows = query(safe_sql)
-    except Exception as exc:
-        return {
-            "sql": safe_sql,
-            "rows": None,
-            "answer": data_answer,
-            "mode": "sql_error",
-            "note": str(exc),
-        }
+    if executed.get("blocked") or executed.get("error"):
+        retry_text, _ = _llm(
+            [
+                {"role": "system", "content": SYSTEM_PLAN},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Pergunta: {question}\n"
+                        f"O SQL foi rejeitado ou falhou: {executed.get('error')}\n"
+                        f"SQL tentado: {executed.get('sql')}\n"
+                        "Gere outro JSON. Prefira mode=answer com o JSON de dados se possível.\n"
+                        f"Dados agregados:\n{json.dumps(context, ensure_ascii=False, default=str)}"
+                    ),
+                },
+            ],
+            max_tokens=900,
+        )
+        retry = parse_llm_plan(retry_text)
+        if retry and retry["mode"] == "answer":
+            return {
+                "sql": executed.get("sql"),
+                "rows": None,
+                "answer": retry["text"],
+                "mode": "ia",
+                "note": executed.get("error"),
+            }
+        if retry and retry["mode"] == "sql":
+            second = _run_sql(question, retry["sql"])
+            if second.get("ok"):
+                return {
+                    "sql": second["sql"],
+                    "rows": second["rows"],
+                    "answer": second["answer"],
+                    "mode": "sql",
+                    "note": None,
+                }
 
-    explanation, _ = _llm(
-        [
-            {
-                "role": "system",
-                "content": "Explique o resultado em português. Não invente números fora da tabela.",
-            },
-            {
-                "role": "user",
-                "content": f"Pergunta: {question}\nSQL: {safe_sql}\nResultado: {rows.head(50).to_json(orient='records')}",
-            },
-        ]
-    )
     return {
-        "sql": safe_sql,
-        "rows": rows,
-        "answer": explanation or data_answer,
-        "mode": "sql",
-        "note": None,
+        "sql": executed.get("sql"),
+        "rows": None,
+        "answer": fallback,
+        "mode": "dados",
+        "note": executed.get("error") or llm_error,
     }
