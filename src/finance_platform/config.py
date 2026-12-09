@@ -39,10 +39,21 @@ class Settings:
         return f"{self.full_schema}.{name}"
 
 
+def _namespace() -> tuple[str, str]:
+    """Catálogo/schema: FINANCE_CATALOG/SCHEMA ou, no App, derivados do recurso
+    FINANCE_TRANSACTIONS_TABLE (catalog.schema.transactions via valueFrom)."""
+    full = os.getenv("FINANCE_TRANSACTIONS_TABLE", "")
+    if full.count(".") == 2:
+        catalog, schema, _ = full.split(".")
+        return _env("FINANCE_CATALOG", catalog), _env("FINANCE_SCHEMA", schema)
+    return _env("FINANCE_CATALOG", "financial_analytics"), _env("FINANCE_SCHEMA", "finance")
+
+
 def get_settings() -> Settings:
+    catalog, schema = _namespace()
     return Settings(
-        catalog=_env("FINANCE_CATALOG", "financial_analytics"),
-        schema=_env("FINANCE_SCHEMA", "finance"),
+        catalog=catalog,
+        schema=schema,
         volume=_env("FINANCE_VOLUME", "finance_raw"),
         warehouse_id=_env("DATABRICKS_WAREHOUSE_ID", ""),
         host=_env("DATABRICKS_HOST", ""),
@@ -52,7 +63,7 @@ def get_settings() -> Settings:
             "MLFLOW_EXPERIMENT_PATH",
             "/Shared/financial-analytics/expense-forecast",
         ),
-        model_name=_env("MODEL_NAME", "financial_analytics.finance.expense_forecast"),
+        model_name=_env("MODEL_NAME", f"{catalog}.{schema}.expense_forecast"),
         model_alias=_env("MODEL_ALIAS", "production"),
         serving_endpoint=_env("DATABRICKS_MODEL_ENDPOINT", "expense-forecast"),
         llm_endpoint=_env("DATABRICKS_LLM_ENDPOINT", "databricks-meta-llama-3-3-70b-instruct"),

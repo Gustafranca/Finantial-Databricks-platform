@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from finance_platform.config import Settings, get_settings
-from finance_platform.schema import TRANSACTION_COLUMNS, coerce_transactions
+from finance_platform.schema import coerce_transactions
 from finance_platform.validate import drop_duplicates, validate_transactions
 
 
@@ -130,21 +130,14 @@ def ingest_directory(
     return all_inserted, all_errors, reports
 
 
-def _spark_frame(spark, frame: pd.DataFrame):
-    work = frame.copy()
-    if "date" in work.columns:
-        work["date"] = pd.to_datetime(work["date"], errors="coerce")
-    if "ingested_at" in work.columns:
-        work["ingested_at"] = pd.to_datetime(work["ingested_at"], errors="coerce")
-    return spark.createDataFrame(work)
-
-
 def merge_transactions(spark, inserted: pd.DataFrame, settings: Settings) -> None:
     """MERGE idempotente por transaction_id. Não duplica em reprocessamento."""
     if inserted.empty:
         return
     tx_table = settings.table("transactions")
-    staging = _spark_frame(spark, inserted)
+    from finance_platform.delta import typed_frame
+
+    staging = typed_frame(spark, inserted, tx_table)
     staging.createOrReplaceTempView("_stg_transactions")
     spark.sql(
         f"""
@@ -168,8 +161,10 @@ def persist_on_databricks(
     spark = SparkSession.builder.getOrCreate()
     merge_transactions(spark, inserted, settings)
 
+    from finance_platform.delta import append
+
     if not errors.empty:
-        _spark_frame(spark, errors).write.mode("append").saveAsTable(settings.table("ingestion_errors"))
+        append(spark, errors, settings.table("ingestion_errors"), drop_unknown=True)
 
     meta_rows = [
         {
@@ -181,33 +176,36 @@ def persist_on_databricks(
             "records_invalid": r.records_invalid,
             "records_duplicate": r.records_duplicate,
             "records_inserted": r.records_inserted,
-            "ingested_at": datetime.now(timezone.utc).isoformat(),
+            "ingested_at": datetime.now(timezone.utc),
         }
         for r in reports
         if not r.skipped
     ]
     if meta_rows:
-        spark.createDataFrame(pd.DataFrame(meta_rows)).write.mode("append").saveAsTable(
-            settings.table("file_ingestions")
-        )
+        append(spark, pd.DataFrame(meta_rows), settings.table("file_ingestions"))
+
+
+def known_fingerprints(settings: Settings) -> set[str]:
+    """Hashes de arquivos já ingeridos. Erros de acesso sobem: tratar como "nada ingerido"
+    faria reprocessar tudo e duplicar file_ingestions/ingestion_errors."""
+    from pyspark.sql import SparkSession
+
+    spark = SparkSession.builder.getOrCreate()
+    files = settings.table("file_ingestions")
+    if not spark.catalog.tableExists(files):
+        return set()
+    return {row.fingerprint for row in spark.table(files).select("fingerprint").distinct().collect()}
 
 
 def load_existing_state(settings: Settings) -> tuple[set[str], set[str]]:
-    try:
-        from pyspark.sql import SparkSession
+    from pyspark.sql import SparkSession
 
-        spark = SparkSession.builder.getOrCreate()
-        ids: set[str] = set()
-        fps: set[str] = set()
-        tx = settings.table("transactions")
-        files = settings.table("file_ingestions")
-        if spark.catalog.tableExists(tx):
-            ids = {row.transaction_id for row in spark.table(tx).select("transaction_id").collect()}
-        if spark.catalog.tableExists(files):
-            fps = {row.fingerprint for row in spark.table(files).select("fingerprint").collect()}
-        return ids, fps
-    except Exception:
-        return set(), set()
+    spark = SparkSession.builder.getOrCreate()
+    tx = settings.table("transactions")
+    ids: set[str] = set()
+    if spark.catalog.tableExists(tx):
+        ids = {row.transaction_id for row in spark.table(tx).select("transaction_id").collect()}
+    return ids, known_fingerprints(settings)
 
 
 def main(argv: list[str] | None = None) -> list[IngestReport]:

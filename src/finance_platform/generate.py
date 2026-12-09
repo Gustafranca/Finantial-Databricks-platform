@@ -11,7 +11,6 @@ import numpy as np
 import pandas as pd
 
 from finance_platform.schema import (
-    CATEGORIES,
     CATEGORY_BASE_AMOUNT,
     DEPARTMENT_CATEGORY_WEIGHTS,
     DEPARTMENTS,

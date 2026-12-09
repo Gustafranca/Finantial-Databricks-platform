@@ -71,17 +71,16 @@ Do not commit `.env`, `prompt-app.txt`, tokens, or `~/.databrickscfg`.
 
 Job `finance-monthly-pipeline` (DAB `resources/job.yml`):
 
-1. generate_csv
-2. ingest_csv
-3. validate_data
-4. update_delta
-5. feature_engineering
-6. train_model
-7. evaluate_model
-8. register_model
-9. generate_predictions
-10. update_ai_insights
+1. `should_generate` → `generate_csv` — synthetic data, only when `generate_synthetic=true` (dev). In prod the real CSVs land in the Volume.
+2. `validate_data` — quality gate **before** anything is written: validates only new files and fails if the invalid rate exceeds 5%.
+3. `ingest_csv` — idempotent MERGE into `transactions`, then checks the table is not empty.
+4. `feature_engineering` — monthly sums in Spark, complete calendar (a month with no spend = 0), lag features.
+5. `train_model` — XGBoost with a temporal split; registers a new UC version and records metrics plus the naive baseline.
+6. `evaluate_promote` — moves the `production` alias only if the version beats the baseline and does not degrade production.
+7. `generate_predictions` — next-month forecast with the production version; keeps history (replaces only the same target month).
+8. `update_ai_insights` — the month's facts, including forecast vs actual.
 
+Every task writes `SUCCESS`, `SKIPPED` or `FAILED` (with the error) to `finance.audit`.
 Suggested schedule: 2nd day of each month at 07:00 AM America/Sao_Paulo (paused by default). Retries enabled for critical tasks.
 
 ```bash
@@ -94,15 +93,13 @@ Experiment: `/Shared/financial-analytics/expense-forecast`
 
 Unity Catalog model: `financial_analytics.finance.expense_forecast`
 
-Metrics: MAE, RMSE, R². Suggested alias: `production`.
+Metrics: MAE, RMSE, R² and `baseline_mae` (the naive "same as last month" forecast). `model_version` is always the Unity Catalog version. Production alias: `production`, moved only by the promotion gate.
 
-## 11. Model Serving
+## 11. Inference
 
-After the first training run:
-
-```bash
-databricks serving-endpoints create --json @resources/serving-endpoint.json
-```
+Predictions are batch (task `generate_predictions`) and the App reads them straight from the `predictions` table.
+There is no active Model Serving endpoint. If you need real-time predictions, create one from
+`resources/serving-endpoint.json`, serving the `production` alias.
 
 The App does not load `.pkl` or `.joblib` model files.
 
@@ -113,7 +110,11 @@ databricks bundle deploy -t dev
 databricks bundle run finance_app -t dev
 ```
 
-Pages: Dashboard, Monthly Insights, Ask Your Data.
+Pages: Dashboard (Painel), Monthly Insights, Ask Your Data.
+
+The App uses **user authorization** (`user_api_scopes: [sql]`): every query runs as the person
+who opened the App, so Unity Catalog row filters and column masks apply per user.
+The header shows which identity the queries run as.
 
 ## 13. Microsoft Entra ID
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -21,9 +22,9 @@ TOKENS = {
     "primary_hover": "#6A44C8",
     "brand_purple": "#6A44C8",
     "brand_navy": "#111B3E",
-    "ok": "#1E9E6A",
+    "ok": "#14804F",  # contraste AA (4.5:1) sobre branco
     "warn": "#EF9F27",
-    "alert": "#E05B2B",
+    "alert": "#C2410C",  # contraste AA (4.5:1) sobre branco
     "actual": "#041E41",
     "predicted": "#6A44C8",
 }
@@ -61,6 +62,40 @@ def plotly_layout(fig, t: dict[str, str] | None = None):
     return fig
 
 
+def kpi_card(col, label: str, value: str, sub: str = "", tone: str = "") -> None:
+    """Card de KPI: rótulo com período, valor, linha de comparação. Texto sempre escapado.
+
+    tone: "alert" (gasto subiu), "ok" (gasto caiu) ou "" (neutro).
+    """
+    tone_cls = {"alert": "delta-alert", "ok": "delta-ok"}.get(tone, "sub")
+    col.markdown(
+        f'<div class="fi-card" role="group" aria-label="{escape(label)}">'
+        f'<div class="lbl">{escape(label)}</div>'
+        f'<div class="val">{escape(value)}</div>'
+        f'<div class="{tone_cls}">{escape(sub)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def narrative(text: str, key: str = "fi-narrative") -> None:
+    """Texto gerado (LLM ou tabela) renderizado como markdown, nunca como HTML cru."""
+    try:
+        box = st.container(border=True, key=key)
+    except TypeError:  # Streamlit < 1.40 não aceita key; perde só o estilo da borda
+        box = st.container(border=True)
+    with box:
+        st.markdown(text)
+
+
+def identity_badge(user: str, mode: str, label: str) -> None:
+    tone = {"user": "ok", "app": "warn", "local": "muted"}.get(mode, "muted")
+    st.markdown(
+        f'<div class="fi-badges"><span class="fi-badge fi-badge-{tone}">{escape(user)}</span>'
+        f'<span class="fi-badge-note">{escape(label)}</span></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _header(title: str, caption: str | None) -> None:
     logo = LOGO_COLOR if LOGO_COLOR.exists() else LOGO_WHITE
     left, mid = st.columns([1.6, 5.4], vertical_alignment="center")
@@ -68,9 +103,9 @@ def _header(title: str, caption: str | None) -> None:
         if logo.exists():
             st.image(str(logo), width=200)
     with mid:
-        st.markdown(f'<h1 class="fi-title">{title}</h1>', unsafe_allow_html=True)
+        st.markdown(f'<h1 class="fi-title">{escape(title)}</h1>', unsafe_allow_html=True)
         if caption:
-            st.markdown(f'<p class="fi-caption">{caption}</p>', unsafe_allow_html=True)
+            st.markdown(f'<p class="fi-caption">{escape(caption)}</p>', unsafe_allow_html=True)
 
 
 def _css(t: dict[str, str]) -> str:
@@ -135,7 +170,7 @@ header[data-testid="stHeader"] {{
   border: 1px solid {t["border"]};
   border-radius: 8px;
   padding: 0.9rem 1rem;
-  min-height: 96px;
+  min-height: 124px;
 }}
 .fi-card .lbl {{
   color: {t["text_2"]};
@@ -148,8 +183,21 @@ header[data-testid="stHeader"] {{
   font-size: 1.25rem;
   color: {t["text"]};
 }}
-.fi-card .delta-ok {{ color: {t["ok"]}; font-size: 0.8rem; }}
-.fi-card .delta-alert {{ color: {t["alert"]}; font-size: 0.8rem; }}
+.fi-card .delta-ok {{ color: {t["ok"]}; font-size: 0.8rem; font-weight: 600; }}
+.fi-card .delta-alert {{ color: {t["alert"]}; font-size: 0.8rem; font-weight: 600; }}
+.fi-card .sub {{ color: {t["text_2"]}; font-size: 0.8rem; }}
+.st-key-fi-narrative, [class*="st-key-fi-narrative"] {{
+  background: {t["surface"]};
+  border-left: 4px solid {t["primary"]} !important;
+  border-radius: 8px;
+}}
+.fi-badges {{ display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.2rem 0 0.6rem; }}
+.fi-badge {{ font-size: 0.78rem; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid {t["border"]}; }}
+.fi-badge-ok {{ background: #E6F5EE; color: #11603F; border-color: #BFE3D1; }}
+.fi-badge-warn {{ background: #FDF1DE; color: #7A4A06; border-color: #F3D3A0; }}
+.fi-badge-muted {{ background: {t["surface_2"]}; color: {t["text_2"]}; }}
+.fi-badge-note {{ font-size: 0.78rem; color: {t["text_2"]}; }}
+p.fi-fresh {{ font-size: 0.8rem !important; color: {t["text_2"]} !important; margin: -0.2rem 0 0.8rem; }}
 .fi-narrative {{
   background: {t["surface"]};
   border: 1px solid {t["border"]};
@@ -167,13 +215,13 @@ h1, h2, h3, h4, p, label, .stMarkdown, .stText {{
   border-radius: 8px;
   padding: 0.6rem 0.8rem;
 }}
-.stButton > button {{
+.stButton > button, .stFormSubmitButton > button {{
   background: {t["primary"]} !important;
   color: #FFFFFF !important;
   border: 0 !important;
   border-radius: 8px !important;
 }}
-.stButton > button:hover {{
+.stButton > button:hover, .stFormSubmitButton > button:hover {{
   background: {t["primary_hover"]} !important;
 }}
 [data-testid="stTextInput"] input,

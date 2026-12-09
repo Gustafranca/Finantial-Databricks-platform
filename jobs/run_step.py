@@ -99,9 +99,19 @@ def step_features(persist: bool) -> None:
 def step_train(persist: bool) -> None:
     settings = get_settings()
     result = train_model(load_transactions(settings))
-    run_id = log_to_mlflow(result) if persist else "local-unregistered"
-    result.model_version = run_id or "local-unregistered"
-    persist_metrics(result.metrics, result.model_version, result.train_rows, result.valid_rows, settings)
+    if persist:
+        result.run_id, result.model_version = log_to_mlflow(result)
+    else:
+        result.model_version = "local-unregistered"
+    persist_metrics(
+        result.metrics,
+        result.model_version,
+        result.train_rows,
+        result.valid_rows,
+        settings,
+        run_id=result.run_id,
+        persist=persist,
+    )
     Path("data/local").mkdir(parents=True, exist_ok=True)
     Path("data/local/last_run.json").write_text(
         json.dumps({"model_version": result.model_version, "metrics": result.metrics})

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterator
 from uuid import uuid4
 
 import pandas as pd
@@ -59,10 +60,10 @@ def persist_audit(record: AuditRecord, settings: Settings | None = None) -> None
     except ImportError:
         print(f"audit_local {asdict(record)}")
         return
+    from finance_platform.delta import append
+
     spark = SparkSession.builder.getOrCreate()
-    spark.createDataFrame(pd.DataFrame([asdict(record)])).write.mode("append").saveAsTable(
-        settings.table("audit")
-    )
+    append(spark, pd.DataFrame([asdict(record)]), settings.table("audit"))
 
 
 def run_audited(task_name: str, fn, *args: Any, pipeline_name: str = "finance-monthly", **kwargs: Any):
@@ -91,3 +92,56 @@ def run_audited(task_name: str, fn, *args: Any, pipeline_name: str = "finance-mo
             )
         )
         raise
+
+
+@dataclass
+class AuditContext:
+    """Preenchido pela task durante a execução; gravado ao final (sucesso ou falha)."""
+
+    records_processed: int = 0
+    model_version: str | None = None
+    extra: str | None = None
+    status: str = "SUCCESS"
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@contextmanager
+def audited(
+    task_name: str,
+    pipeline_name: str = "finance-monthly",
+    settings: Settings | None = None,
+) -> Iterator[AuditContext]:
+    """Grava uma linha em finance.audit com SUCCESS, o status escolhido, ou FAILED + erro.
+
+    with audited("train_model") as audit:
+        ...
+        audit.records_processed = n
+    """
+    ctx = AuditContext()
+    try:
+        yield ctx
+    except Exception as exc:
+        persist_audit(
+            build_audit(
+                pipeline_name=pipeline_name,
+                task_name=task_name,
+                status="FAILED",
+                records_processed=ctx.records_processed,
+                model_version=ctx.model_version,
+                error_message=f"{type(exc).__name__}: {exc}"[:2000],
+                extra=ctx.extra,
+            ),
+            settings,
+        )
+        raise
+    persist_audit(
+        build_audit(
+            pipeline_name=pipeline_name,
+            task_name=task_name,
+            status=ctx.status,
+            records_processed=ctx.records_processed,
+            model_version=ctx.model_version,
+            extra=ctx.extra,
+        ),
+        settings,
+    )

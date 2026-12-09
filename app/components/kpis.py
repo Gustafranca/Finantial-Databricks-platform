@@ -1,37 +1,59 @@
+"""Cards de KPI: cada número diz o período, a comparação e de onde veio."""
+
 from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+from services.queries import kpi_summary, month_label
+from theme import brl, kpi_card
 
-from services.queries import monthly_totals
-from theme import brl
+
+def _pct(value: float) -> str:
+    return f"{value * 100:+.1f}%".replace(".", ",")
 
 
 def render(transactions: pd.DataFrame, predictions: pd.DataFrame) -> None:
-    monthly = monthly_totals(transactions) if not transactions.empty else pd.DataFrame()
-    total = float(transactions["amount"].sum()) if not transactions.empty else 0.0
-    current = float(monthly["amount"].iloc[-1]) if len(monthly) else 0.0
-    previous = float(monthly["amount"].iloc[-2]) if len(monthly) > 1 else 0.0
-    mom = ((current - previous) / previous) if previous else 0.0
-    next_pred = float(predictions["predicted_amount"].sum()) if not predictions.empty else 0.0
+    k = kpi_summary(transactions, predictions)
+    if not k.get("has_data"):
+        return
+    c1, c2, c3, c4 = st.columns(4)
 
-    actual_vs_pred = None
-    if not predictions.empty and not monthly.empty:
-        last_month = pd.to_datetime(monthly["month"].iloc[-1]).strftime("%Y-%m")
-        matched = predictions.loc[predictions["target_month"].astype(str) == last_month]
-        if not matched.empty:
-            actual_vs_pred = current - float(matched["predicted_amount"].sum())
+    current = month_label(k["current_month"])
+    if k.get("mom_pct") is not None:
+        # gasto subindo é alerta; caindo é positivo
+        tone = "alert" if k["mom_pct"] > 0 else "ok"
+        sub = f"{_pct(k['mom_pct'])} vs {month_label(k['previous_month'])}"
+    else:
+        tone, sub = "", "sem mês anterior para comparar"
+    kpi_card(c1, f"Gasto em {current}", brl(k["current_total"], 0), sub, tone)
 
-    cards = [
-        ("Total de despesas", brl(total, 0), ""),
-        ("Despesas do mês", brl(current, 0), ""),
-        ("Variação mensal", f"{mom * 100:+.1f}%", "delta-ok" if mom <= 0 else "delta-alert"),
-        ("Previsão próximo mês", brl(next_pred, 0), ""),
-        ("Previsto vs realizado", "—" if actual_vs_pred is None else brl(actual_vs_pred, 0), ""),
-    ]
-    for col, (label, value, cls) in zip(st.columns(5), cards):
-        col.markdown(
-            f'<div class="fi-card"><div class="lbl">{label}</div>'
-            f'<div class="val {cls}">{value}</div></div>',
-            unsafe_allow_html=True,
+    if "forecast_total" in k:
+        ver = str(k.get("forecast_model") or "")
+        model = f"modelo v{ver}" if ver.isdigit() else "modelo em produção"
+        kpi_card(
+            c2,
+            f"Previsão para {month_label(k['forecast_month'])}",
+            brl(k["forecast_total"], 0),
+            f"{model} · {predictions['department'].nunique()} departamentos",
         )
+    else:
+        kpi_card(c2, "Previsão do próximo mês", "—", "rode o job mensal para gerar")
+
+    if "gap_pct" in k:
+        tone = "alert" if k["gap_pct"] > 0 else "ok"
+        kpi_card(
+            c3,
+            f"Realizado vs previsto · {current}",
+            _pct(k["gap_pct"]),
+            f"previsto {brl(k['gap_predicted'], 0)}",
+            tone,
+        )
+    else:
+        kpi_card(c3, f"Realizado vs previsto · {current}", "—", "ainda não havia previsão para este mês")
+
+    kpi_card(
+        c4,
+        "Acumulado no período",
+        brl(k["period_total"], 0),
+        f"{month_label(k['period_start'])} a {month_label(k['period_end'])}",
+    )

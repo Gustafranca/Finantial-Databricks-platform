@@ -10,6 +10,10 @@ resources:
         quartz_cron_expression: "0 0 7 2 * ?"
         timezone_id: America/Sao_Paulo
         pause_status: PAUSED
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      # Job parameters chegam aos notebooks como widgets de mesmo nome.
       parameters:
         - name: catalog
           default: ${var.catalog}
@@ -20,71 +24,59 @@ resources:
         - name: start
           default: "2024-01"
         - name: end
-          default: "2026-07"
+          default: "" # vazio = último mês fechado
+        - name: rows_per_month
+          default: "200"
+        - name: generate_synthetic
+          default: ${var.generate_synthetic}
       environments:
         - environment_key: default
           spec:
             environment_version: "3"
             dependencies:
-              - -r ${workspace.file_path}/requirements.txt
+              # pacote finance_platform + dependências de ML (pyproject); sem as libs do App
               - ${workspace.file_path}
       tasks:
+        # Dados sintéticos só em dev. Em prod os CSVs reais chegam ao Volume.
+        - task_key: should_generate
+          condition_task:
+            op: EQUAL_TO
+            left: "{{job.parameters.generate_synthetic}}"
+            right: "true"
+
         - task_key: generate_csv
+          depends_on:
+            - task_key: should_generate
+              outcome: "true"
           max_retries: 1
           min_retry_interval_millis: 30000
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/01_generate
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
-              volume: ${var.volume}
-              start: "2024-01"
-              end: "2026-07"
-          environment_key: default
-
-        - task_key: ingest_csv
-          depends_on:
-            - task_key: generate_csv
-          max_retries: 2
-          min_retry_interval_millis: 60000
-          notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/02_ingest
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
-              volume: ${var.volume}
+            notebook_path: ../notebooks/01_generate.py
           environment_key: default
 
         - task_key: validate_data
           depends_on:
-            - task_key: ingest_csv
-          max_retries: 1
+            - task_key: generate_csv
+          # roda também quando a geração foi pulada (condição false)
+          run_if: NONE_FAILED
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/03_validate
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
-              volume: ${var.volume}
+            notebook_path: ../notebooks/02_validate.py
           environment_key: default
 
-        - task_key: update_delta
+        - task_key: ingest_csv
           depends_on:
             - task_key: validate_data
+          max_retries: 2
+          min_retry_interval_millis: 60000
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/03_update_delta
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
+            notebook_path: ../notebooks/03_ingest.py
           environment_key: default
 
         - task_key: feature_engineering
           depends_on:
-            - task_key: update_delta
+            - task_key: ingest_csv
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/04_features
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
+            notebook_path: ../notebooks/04_features.py
           environment_key: default
 
         - task_key: train_model
@@ -92,40 +84,21 @@ resources:
             - task_key: feature_engineering
           max_retries: 1
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/05_train
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
+            notebook_path: ../notebooks/05_train.py
           environment_key: default
 
-        - task_key: evaluate_model
+        - task_key: evaluate_promote
           depends_on:
             - task_key: train_model
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/06_evaluate
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
-          environment_key: default
-
-        - task_key: register_model
-          depends_on:
-            - task_key: evaluate_model
-          notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/06_register
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
+            notebook_path: ../notebooks/06_evaluate_promote.py
           environment_key: default
 
         - task_key: generate_predictions
           depends_on:
-            - task_key: register_model
+            - task_key: evaluate_promote
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/07_predict
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
+            notebook_path: ../notebooks/07_predict.py
           environment_key: default
 
         - task_key: update_ai_insights
@@ -133,8 +106,5 @@ resources:
             - task_key: generate_predictions
           max_retries: 1
           notebook_task:
-            notebook_path: ${workspace.file_path}/notebooks/08_insights
-            base_parameters:
-              catalog: ${var.catalog}
-              schema: ${var.schema}
+            notebook_path: ../notebooks/08_insights.py
           environment_key: default

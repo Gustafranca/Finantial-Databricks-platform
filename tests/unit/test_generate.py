@@ -1,9 +1,10 @@
+from datetime import date
+
 import pandas as pd
 import pytest
 
 from finance_platform.generate import generate_dataset
 from finance_platform.schema import CATEGORIES, DEPARTMENTS, TRANSACTION_COLUMNS
-from datetime import date
 
 
 @pytest.mark.unit

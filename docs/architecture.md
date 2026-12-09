@@ -3,7 +3,8 @@
 ```
 CSV mensal → Volume UC → Job de ingestão → Delta (transactions)
         → Feature engineering temporal → XGBoost → MLflow / UC Model Registry
-        → Model Serving → predictions → Databricks App → Insights / SQL read-only
+        → gate de promoção (alias production) → predictions (lote, com histórico)
+        → Databricks App → Insights / SQL read-only
 ```
 
 Identidade:
@@ -24,6 +25,7 @@ e rejeição de inválidos. Medalhão artificial aumentaria custo sem ganho.
 
 | Camada | Responsável |
 |---|---|
-| Training | `jobs/run_step.py --step train` + MLflow |
-| Inference | Model Serving / `predict` escreve Delta |
+| Training | `notebooks/05_train.py` + MLflow (local: `jobs/run_step.py --step train`) |
+| Promotion | `notebooks/06_evaluate_promote.py` (baseline + produção) |
+| Inference | `notebooks/07_predict.py` escreve Delta em lote |
 | Application | Streamlit consulta Delta e o endpoint LLM |

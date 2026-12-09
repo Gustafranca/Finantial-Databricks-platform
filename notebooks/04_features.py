@@ -1,6 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC Feature engineering temporal a partir de Delta. Materializa monthly_features.
+# MAGIC Feature engineering temporal. A soma mensal é feita no Spark; o pandas só recebe
+# MAGIC ~48 séries × N meses. Calendário completo: mês sem gasto entra como 0.
 
 # COMMAND ----------
 
@@ -8,18 +9,21 @@
 
 # COMMAND ----------
 
-from finance_platform.audit import build_audit, persist_audit
-from finance_platform.features import build_monthly_features
+from finance_platform.audit import audited
+from finance_platform.delta import monthly_spend
+from finance_platform.features import features_from_monthly
 
-tx = spark.table(settings.table("transactions")).toPandas()
-if tx.empty:
-    raise RuntimeError("transactions vazia")
-
-features = build_monthly_features(tx)
-features_spark = spark.createDataFrame(features)
-features_table = settings.table("monthly_features")
-features_spark.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(features_table)
+with audited("feature_engineering") as audit:
+    monthly = monthly_spend(spark, settings.table("transactions"))
+    if monthly.empty:
+        raise RuntimeError("transactions vazia")
+    features = features_from_monthly(monthly)
+    features_table = settings.table("monthly_features")
+    # tabela derivada e reconstruída a cada execução: overwrite completo é intencional
+    spark.createDataFrame(features).write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(
+        features_table
+    )
+    audit.records_processed = len(features)
 
 display(spark.table(features_table).orderBy("month_start", "department", "category").limit(20))
-persist_audit(build_audit("finance-monthly", "feature_engineering", "SUCCESS", records_processed=len(features)))
 print(f"feature_rows={len(features)} table={features_table}")

@@ -1,11 +1,9 @@
+# Dependências do Databricks App (instaladas pelo Apps a partir da raiz).
+# O job instala o pacote via pyproject.toml; o ambiente local usa requirements-dev.txt.
+streamlit>=1.42  # 1.38 vem pré-instalado no Apps; container(key=...) e st.navigation precisam de >=1.40
+plotly>=5.22
 pandas>=2.2
 numpy>=1.26
-xgboost>=2.0
-scikit-learn>=1.4
-mlflow>=2.14
-pyarrow>=15.0
-streamlit>=1.36
-plotly>=5.22
 databricks-sdk>=0.36
 databricks-sql-connector>=3.4
-python-dotenv>=1.0
+sqlglot>=25.0
