@@ -1,143 +1,110 @@
-# Financial Analytics — Databricks Apps
+# Financial Analytics Platform on Databricks
 
-Enterprise expense analytics platform: monthly data ingestion, Delta Lake, XGBoost, MLflow, Model Serving, Databricks App (Streamlit), and Unity Catalog governance.
+[![CI](https://github.com/Gustafranca/Finantial-Databricks-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Gustafranca/Finantial-Databricks-platform/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Databricks](https://img.shields.io/badge/Databricks-Asset_Bundles-FF3621?logo=databricks&logoColor=white)
+![MLflow](https://img.shields.io/badge/MLflow-Unity_Catalog-0194E2?logo=mlflow&logoColor=white)
 
-Corporate identity management through Microsoft Entra ID + MFA. No custom authentication implemented within the App.
+End-to-end platform for corporate expense analytics: a monthly pipeline ingests expense files into Delta Lake, trains an XGBoost forecast, promotes it only when it beats a baseline, and serves the results in a Databricks App with an **AI assistant that answers questions in plain language**, without ever bypassing Unity Catalog row-level security.
 
-## 1. Overview
+Everything is deployed as code with **Databricks Asset Bundles** and tested in CI.
 
-Synthetic monthly CSV (replaceable with real data) → UC Volume → Batch Job → `transactions` → Time-based features → XGBoost → MLflow → Predictions → App + Read-only AI.
+<!-- Add a screenshot or GIF of the App here, e.g.:
+![Finance Insights App](docs/img/app.png)
+-->
 
-## 2. Architecture
+## Highlights
 
-See [docs/](docs/README.md): [architecture](docs/architecture.md), [folder structure](docs/estrutura.md).
+- **AI assistant over governed data.** The LLM either answers from pre-computed aggregates or writes read-only SQL. A SQL guard blocks anything that isn't `SELECT`/`WITH`, restricts the allowed tables and caps rows. Failed queries are retried once with the error as feedback.
+- **Per-user security.** The App runs queries with the identity of whoever opened it (*user authorization*), so Unity Catalog row filters and column masks apply to the AI assistant too.
+- **Model promotion gate.** A new model version only takes the `production` alias if it beats the naive "same as last month" baseline and doesn't degrade the current production model.
+- **Reliable pipeline.** Quality gate before any write, idempotent `MERGE` ingestion, typed Delta writes, and an audit row (`SUCCESS` / `SKIPPED` / `FAILED`) for every task.
+- **Tested.** Unit and end-to-end tests run locally and in GitHub Actions (ruff + pytest with coverage), plus `databricks bundle validate`.
 
-Pipeline: `CSV → Volume → Idempotent Ingestion → Delta → ML → Serving → App`.
+## Architecture
 
-## 3. Technologies
-
-Databricks, Unity Catalog, Delta Lake, PySpark, XGBoost, MLflow, Model Serving, Databricks Apps, Streamlit, Entra ID, Docker, pytest, Databricks Asset Bundles.
-
-Out of scope: Kubernetes, PostgreSQL, Airflow, React, custom authentication.
-
-## 4. Prerequisites
-
-- Databricks Workspace with Unity Catalog enabled
-- Authenticated Databricks CLI (`databricks auth login`)
-- Python 3.11+
-- SQL Warehouse (ID configured through `DATABRICKS_WAREHOUSE_ID` / `BUNDLE_VAR_warehouse_id`)
-- Permissions to create catalogs, schemas, volumes, jobs, and apps
-
-## 5. Databricks Configuration
-
-```bash
-cp .env.example .env
-# Fill in DATABRICKS_HOST, DATABRICKS_WAREHOUSE_ID, and BUNDLE_VAR_warehouse_id
-set -a && source .env && set +a
-databricks auth login --host "$DATABRICKS_HOST"
-databricks bundle validate
-databricks bundle deploy -t dev
+```mermaid
+flowchart LR
+    CSV[Monthly CSV] --> VOL[UC Volume]
+    VOL --> VAL[Quality gate]
+    VAL --> ING[Idempotent MERGE]
+    ING --> TX[(transactions)]
+    TX --> FEAT[Features]
+    FEAT --> TRAIN[XGBoost + MLflow]
+    TRAIN --> GATE{Beats baseline?}
+    GATE -- yes --> PROD[alias: production]
+    PROD --> PRED[(predictions)]
+    PRED --> INS[(monthly_insights)]
+    TX & PRED & INS --> APP[Databricks App]
+    APP <--> LLM[LLM endpoint]
 ```
 
-## 6. Unity Catalog
-
-```sql
--- sql/schemas/01_create_catalog.sql
--- sql/tables/01_create_tables.sql
+```
+User → Microsoft Entra ID + MFA → Databricks → App
+     → user authorization → Unity Catalog (RBAC + row filters + column masks)
 ```
 
-Objects: `financial_analytics.finance.{transactions,predictions,model_metrics,audit,ingestion_errors,file_ingestions,monthly_insights,user_access}`.
+**Why no bronze/silver/gold?** The CSV already arrives with its final contract; the only transformation is validation and rejecting invalid rows. A medallion architecture here would add cost without benefit. More in [docs/architecture.md](docs/architecture.md).
 
-## 7. Volume
+## Tech stack
 
-`/Volumes/financial_analytics/finance/finance_raw/YYYY-MM.csv`
+Databricks · Unity Catalog · Delta Lake · PySpark · XGBoost · MLflow · Databricks Apps (Streamlit) · Foundation Model APIs · Databricks Asset Bundles · Microsoft Entra ID · Docker · pytest · GitHub Actions
 
-The official data source after ingestion is the Delta table `transactions`, not the CSV file.
+## The AI assistant
 
-## 8. Git
+Page **"Pergunte aos dados"** (Ask your data) in the App:
 
-```bash
-git init
-git add .
-git commit -m "Initial financial analytics platform"
-# Create the repository on GitHub and then:
-git remote add origin git@github.com:<org>/finatial_databricks_apps.git
-git push -u origin main
-```
+1. The question is sent to the LLM together with a JSON of aggregates already computed from the user's data (totals, month-over-month changes, forecast vs actual, anomalies).
+2. The model replies with a plan in JSON: `{"mode": "answer"}` when the aggregates are enough, or `{"mode": "sql"}` when the question needs a specific cut (a given day, vendor, employee…).
+3. Generated SQL goes through the guard in [`sql_guard.py`](src/finance_platform/sql_guard.py): read-only, allowed tables only, fully qualified names, max 1,000 rows.
+4. The query runs **as the user**, and the LLM explains the result without inventing numbers outside it.
+5. If the SQL is blocked or fails, the model gets the error and tries again; if it still fails, a deterministic answer computed from the data is shown.
 
-Do not commit `.env`, `prompt-app.txt`, tokens, or `~/.databrickscfg`.
+The monthly insights page uses the LLM only to rewrite pre-computed facts as an executive summary, copying the numbers verbatim.
 
-## 9. Workflows
+Default model: `databricks-meta-llama-3-3-70b-instruct` (bundle variable `llm_endpoint`).
 
-Job `finance-monthly-pipeline` (DAB `resources/job.yml`):
+## Pipeline
 
-1. `should_generate` → `generate_csv` — synthetic data, only when `generate_synthetic=true` (dev). In prod the real CSVs land in the Volume.
-2. `validate_data` — quality gate **before** anything is written: validates only new files and fails if the invalid rate exceeds 5%.
-3. `ingest_csv` — idempotent MERGE into `transactions`, then checks the table is not empty.
-4. `feature_engineering` — monthly sums in Spark, complete calendar (a month with no spend = 0), lag features.
-5. `train_model` — XGBoost with a temporal split; registers a new UC version and records metrics plus the naive baseline.
-6. `evaluate_promote` — moves the `production` alias only if the version beats the baseline and does not degrade production.
-7. `generate_predictions` — next-month forecast with the production version; keeps history (replaces only the same target month).
-8. `update_ai_insights` — the month's facts, including forecast vs actual.
+Job `finance-monthly-pipeline` ([`resources/job.yml`](resources/job.yml)):
 
-Every task writes `SUCCESS`, `SKIPPED` or `FAILED` (with the error) to `finance.audit`.
-Suggested schedule: 2nd day of each month at 07:00 AM America/Sao_Paulo (paused by default). Retries enabled for critical tasks.
+| # | Task | What it does |
+|---|---|---|
+| 1 | `should_generate` → `generate_csv` | Synthetic data, only when `generate_synthetic=true` (dev). In prod, real CSVs land in the Volume. |
+| 2 | `validate_data` | Quality gate **before** any write: validates only new files and fails if more than 5% of rows are invalid. |
+| 3 | `ingest_csv` | Idempotent `MERGE` into `transactions`, then checks the table isn't empty. |
+| 4 | `feature_engineering` | Monthly sums in Spark, complete calendar (month with no spend = 0), lag features. |
+| 5 | `train_model` | XGBoost with a temporal split; registers a new UC version with metrics and the naive baseline. |
+| 6 | `evaluate_promote` | Moves the `production` alias only if the new version wins. |
+| 7 | `generate_predictions` | Next-month forecast with the production version, keeping history. |
+| 8 | `update_ai_insights` | The month's facts, including forecast vs actual. |
 
-```bash
-databricks bundle run finance_monthly_pipeline -t dev
-```
+Schedule: 2nd day of each month, 07:00 America/Sao_Paulo (paused by default). Critical tasks have retries; failures email the job owner.
 
-## 10. MLflow
+## Machine learning
 
-Experiment: `/Shared/financial-analytics/expense-forecast`
+- **Experiment:** `/Shared/financial-analytics/expense-forecast`
+- **Model:** `financial_analytics.finance.expense_forecast` (Unity Catalog)
+- **Metrics:** MAE, RMSE, R² and `baseline_mae`
+- **Inference:** batch. The App reads the `predictions` table and never loads model files. For real-time inference, create an endpoint from [`resources/serving-endpoint.json`](resources/serving-endpoint.json) serving the `production` alias.
 
-Unity Catalog model: `financial_analytics.finance.expense_forecast`
+## Governance
 
-Metrics: MAE, RMSE, R² and `baseline_mae` (the naive "same as last month" forecast). `model_version` is always the Unity Catalog version. Production alias: `production`, moved only by the promotion gate.
+- **Groups:** `finance-admin`, `finance-manager`, `finance-employee` (must be *account* groups).
+- **Row-level security and column masking:** [`sql/security/`](sql/security/), with user-to-scope mapping in the `user_access` table.
+- **Identity:** Microsoft Entra ID with MFA through Conditional Access; the App has no custom login. Setup: [docs/entra-id.md](docs/entra-id.md).
 
-## 11. Inference
+Unity Catalog objects: `financial_analytics.finance.{transactions, predictions, model_metrics, monthly_insights, audit, ingestion_errors, file_ingestions, user_access}`.
 
-Predictions are batch (task `generate_predictions`) and the App reads them straight from the `predictions` table.
-There is no active Model Serving endpoint. If you need real-time predictions, create one from
-`resources/serving-endpoint.json`, serving the `production` alias.
+## Getting started
 
-The App does not load `.pkl` or `.joblib` model files.
-
-## 12. Databricks App
-
-```bash
-databricks bundle deploy -t dev
-databricks bundle run finance_app -t dev
-```
-
-Pages: Dashboard (Painel), Monthly Insights, Ask Your Data.
-
-The App uses **user authorization** (`user_api_scopes: [sql]`): every query runs as the person
-who opened the App, so Unity Catalog row filters and column masks apply per user.
-The header shows which identity the queries run as.
-
-## 13. Microsoft Entra ID
-
-Manual administrator setup instructions: [docs/entra-id.md](docs/entra-id.md).
-
-## 14. MFA
-
-Microsoft Authenticator through Conditional Access in Entra ID. MFA is not implemented as an App-level authentication code.
-
-## 15. Permissions
-
-Groups: `finance-admin`, `finance-manager`, `finance-employee`.
-
-RLS and data masking: `sql/security/`. User-to-access mapping is stored in `user_access`.
-
-## 16. Local Execution
+### Run locally (no Databricks needed)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,app]"
 export PYTHONPATH=src FINANCE_LOCAL_MODE=true
 python -m finance_platform.generate --output data/output --start 2024-01 --end 2026-07
-python -m finance_platform.ingest --input data/output
 python jobs/run_step.py --step ingest --input data/output
 python jobs/run_step.py --step train
 python jobs/run_step.py --step predict
@@ -145,41 +112,59 @@ python jobs/run_step.py --step insights
 streamlit run app/app.py
 ```
 
-Docker (Python, tests, and local App only — does not emulate Spark or MLflow):
+In local mode the LLM and the SQL warehouse are disabled; the assistant falls back to answers computed from the data.
+
+With Docker (Python, tests and the App only; no Spark or MLflow emulation):
 
 ```bash
 docker compose run --rm tests
 docker compose up finance-dev
 ```
 
-## 17. Deployment
+### Deploy to Databricks
+
+Prerequisites: a workspace with Unity Catalog, a SQL warehouse, Python 3.11+, and permission to create catalogs, schemas, volumes, jobs and apps.
 
 ```bash
+cp .env.example .env   # fill in DATABRICKS_HOST and the warehouse ID
+set -a && source .env && set +a
+databricks auth login --host "$DATABRICKS_HOST"
+
+databricks bundle validate
 databricks bundle deploy -t dev
 databricks bundle run finance_monthly_pipeline -t dev
 databricks bundle run finance_app -t dev
 ```
 
-## 18. Tests
+Create the catalog and tables first with [`sql/schemas/`](sql/schemas/) and [`sql/tables/`](sql/tables/). To use real data instead of the synthetic generator, see [docs/replace-synthetic-data.md](docs/replace-synthetic-data.md).
+
+## Tests
 
 ```bash
 pytest -m unit
 pytest -m e2e
-FINANCE_RUN_INTEGRATION=1 pytest -m integration
+FINANCE_RUN_INTEGRATION=1 pytest -m integration   # needs a workspace
 ```
 
-## 19. Troubleshooting
+## Project structure
 
-| Symptom | Action |
+```
+app/            Databricks App (Streamlit): views, components, AI and SQL services
+src/            finance_platform package: ingestion, validation, features, training, insights, SQL guard
+notebooks/      One notebook per job task
+resources/      Bundle resources: job, app, serving
+sql/            Catalog, tables, security (RLS, masks) and migrations
+tests/          unit, e2e and integration tests
+docs/           Architecture, governance and identity
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
 |---|---|
-| Databricks MCP error | Run `databricks auth login` and reload MCP |
-| Invalid Profile | Run the same command above |
-| Quality gate failed | Check `ingestion_errors` |
-| MLflow experiment missing | Create `/Shared/financial-analytics` |
-| App has no data | Run ingestion and check the App service principal grants |
-| AI SQL query blocked | Expected behavior for DML/DDL operations |
-| RLS not working | Groups must be **account groups** |
-
-## Real Data
-
-[docs/replace-synthetic-data.md](docs/replace-synthetic-data.md)
+| `Invalid profile` / authentication errors | Run `databricks auth login` again |
+| Quality gate failed | Check the `ingestion_errors` table |
+| MLflow experiment missing | Create the `/Shared/financial-analytics` folder |
+| App shows no data | Run the pipeline and check your grants / `user_access` row |
+| AI query blocked | Expected for anything other than `SELECT` / `WITH` |
+| Row filters not applied | Groups must be **account groups**, not workspace-local |
